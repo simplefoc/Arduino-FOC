@@ -73,10 +73,18 @@ enum TorqueControlType : uint8_t {
  *  FOC modulation type
  */
 enum FOCModulationType : uint8_t {
+  #ifndef SIMPLEFOC_DISABLE_SINE_MODULATION
   SinePWM            = 0x00,     //!< Sinusoidal PWM modulation
+  #endif
+  #ifndef SIMPLEFOC_DISABLE_SV_MODULATION
   SpaceVectorPWM     = 0x01,     //!< Space vector modulation method
+  #endif
+  #ifndef SIMPLEFOC_DISABLE_TRAP120_MODULATION
   Trapezoid_120      = 0x02,     
+  #endif
+  #ifndef SIMPLEFOC_DISABLE_TRAP150_MODULATION
   Trapezoid_150      = 0x03,     
+  #endif
 };
 
 

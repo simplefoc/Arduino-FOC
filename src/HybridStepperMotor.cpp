@@ -127,13 +127,20 @@ void HybridStepperMotor::setPhaseVoltage(float Uq, float Ud, float angle_el)
   _sincos(angle_el, &_sa, &_ca);
 
   switch (foc_modulation) {
+  #ifndef SIMPLEFOC_DISABLE_TRAP120_MODULATION
   case FOCModulationType::Trapezoid_120:
+  #endif
+  #ifndef SIMPLEFOC_DISABLE_TRAP150_MODULATION
   case FOCModulationType::Trapezoid_150:
+  #endif
+  #if !defined(SIMPLEFOC_DISABLE_TRAP120_MODULATION) || !defined(SIMPLEFOC_DISABLE_TRAP150_MODULATION)
     // not handled
     Ua = 0;
     Ub = 0;
     Uc = 0;
     break;
+  #endif
+  #ifndef SIMPLEFOC_DISABLE_SINE_MODULATION
   case FOCModulationType::SinePWM:
     // C phase is fixed at half-rail to provide bias point for A, B legs
     Ua = (_ca * Ud) - (_sa * Uq);
@@ -145,7 +152,8 @@ void HybridStepperMotor::setPhaseVoltage(float Uq, float Ud, float angle_el)
     Ub += center;
     Uc = center;
     break;
-
+  #endif
+  #ifndef SIMPLEFOC_DISABLE_SV_MODULATION
   case FOCModulationType::SpaceVectorPWM:
     // C phase moves in order to increase max bias on coils
     Ua = (_ca * Ud) - (_sa * Uq);
@@ -159,6 +167,7 @@ void HybridStepperMotor::setPhaseVoltage(float Uq, float Ud, float angle_el)
     Ub = Ub + Vo;
     Uc = Vo;
   }
+  #endif
   driver->setPwm(Ua, Ub, Uc);
   
 }

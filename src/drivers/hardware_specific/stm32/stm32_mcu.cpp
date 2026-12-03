@@ -414,7 +414,34 @@ STM32DriverParams* _stm32_initHardware6PWMPair(long PWM_freq, float dead_zone, P
   #ifdef USE_HALV2_DRIVER
   uint32_t dead_time = LL_TIM_CALC_DEADTIME(stm32_getTimerClockFreq(handle), LL_TIM_GetClockDivision(TIMER_INSTANCE(handle)), dead_time_ns);
   #else
-  uint32_t dead_time = __LL_TIM_CALC_DEADTIME(stm32_getTimerClockFreq(handle), LL_TIM_GetClockDivision(TIMER_INSTANCE(handle)), dead_time_ns);
+  uint32_t actual_freq = stm32_getTimerClockFreq(handle);
+  switch (LL_TIM_GetClockDivision(TIMER_INSTANCE(handle)))
+  {
+  #ifdef LL_TIM_CLOCKDIVISION_DIV1
+  case LL_TIM_CLOCKDIVISION_DIV1:
+    break;
+  #endif
+  #ifdef LL_TIM_CLOCKDIVISION_DIV2
+  case LL_TIM_CLOCKDIVISION_DIV2:
+    actual_freq /=2;
+    break;
+  #endif
+  #ifdef LL_TIM_CLOCKDIVISION_DIV4
+  case LL_TIM_CLOCKDIVISION_DIV4:
+    actual_freq /= 4;
+    break;
+  #endif
+  #ifdef LL_TIM_CLOCKDIVISION_DIV8
+  case LL_TIM_CLOCKDIVISION_DIV8:
+    actual_freq /= 8;
+    break;
+  #endif
+  default:
+    actual_freq /= 4;
+    break;
+  }
+  actual_freq /= 1000000;
+  uint32_t dead_time = (dead_time_ns * actual_freq + 999) / 1000; //ns to us * MHz = ticks
   #endif
   if (dead_time>255) dead_time = 255;
   if (dead_time==0 && dead_zone>0) {
@@ -705,6 +732,7 @@ void* _configure6PWM(long pwm_frequency, float dead_zone, const int pinA_h, cons
   else if (score<10)  // hardware pwm
     params = _stm32_initHardware6PWMInterface(pwm_frequency, dead_zone, pinTimers[0], pinTimers[1], pinTimers[2], pinTimers[3], pinTimers[4], pinTimers[5]);
   else {  // software pwm
+    #ifndef SIMPLEFOC_DISABLE_SOFTWARE_XPWM
     TIMER_HANDLE_TYPE* HT1 = _stm32_initPinPWMHigh(pwm_frequency, pinTimers[0]);
     TIMER_HANDLE_TYPE* HT2 = _stm32_initPinPWMLow(pwm_frequency, pinTimers[1]);
     TIMER_HANDLE_TYPE* HT3 = _stm32_initPinPWMHigh(pwm_frequency, pinTimers[2]);
@@ -729,6 +757,7 @@ void* _configure6PWM(long pwm_frequency, float dead_zone, const int pinA_h, cons
       .dead_zone = dead_zone,
       .interface_type = _SOFTWARE_6PWM
     };
+    #endif
   }
   if (score>=0) {
     params->master_timer = stm32_alignTimers(params->timers_handle, 6);
@@ -784,6 +813,7 @@ void _writeDutyCycle6PWM(float dc_a, float dc_b, float dc_c, PhaseState* phase_s
       stm32_setPwm(((STM32DriverParams*)params)->timers_handle[4], ((STM32DriverParams*)params)->channels[4], duty3);
       if (((STM32DriverParams*)params)->num_timers == 1) LL_TIM_EnableUpdateEvent(TIMER_INSTANCE(((STM32DriverParams*)params)->timers_handle[0]));
       break;
+    #ifndef SIMPLEFOC_DISABLE_SOFTWARE_XPWM
     case _SOFTWARE_6PWM:
       float dead_zone = ((STM32DriverParams*)params)->dead_zone  / 2.0f;
       duty1 = _constrain(dc_a - dead_zone, 0.0f, 1.0f)*(TIMER_INSTANCE(((STM32DriverParams*)params)->timers_handle[0])->ARR+1);
@@ -827,6 +857,7 @@ void _writeDutyCycle6PWM(float dc_a, float dc_b, float dc_c, PhaseState* phase_s
       LL_TIM_EnableUpdateEvent(TIMER_INSTANCE(((STM32DriverParams*)params)->timers_handle[2]));
       LL_TIM_EnableUpdateEvent(TIMER_INSTANCE(((STM32DriverParams*)params)->timers_handle[4]));
       break;
+    #endif
   }
 }
 

@@ -40,7 +40,9 @@
 
 // 6pwm parameters
 #define _HARDWARE_6PWM 1
+#ifndef SIMPLEFOC_DISABLE_SOFTWARE_XPWM
 #define _SOFTWARE_6PWM 0
+#endif
 #define _ERROR_6PWM -1
 
 

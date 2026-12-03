@@ -19,7 +19,16 @@ FOCMotor::FOCMotor()
   voltage_sensor_align = DEF_VOLTAGE_SENSOR_ALIGN;
 
   // default modulation is SinePWM
-  foc_modulation = FOCModulationType::SinePWM;
+  foc_modulation = 
+  #ifndef SIMPLEFOC_DISABLE_SINE_MODULATION
+  FOCModulationType::SinePWM;
+  #elifndef SIMPLEFOC_DISABLE_SV_MODULATION
+  FOCModulationType::SpaceVectorPWM;
+  #elifndef SIMPLEFOC_DISABLE_TRAP120_MODULATION
+  FOCModulationType::Trapezoid_120;
+  #elifndef SIMPLEFOC_DISABLE_TRAP150_MODULATION
+  FOCModulationType::Trapezoid_150;
+  #endif
 
   #if !SIMPLEFOC_SPLIT_CONTROLLER
   // default target value

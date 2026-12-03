@@ -10,6 +10,10 @@ Commander::Commander(char eol, bool echo){
   this->echo = echo;
 }
 
+#ifdef ARDUINO_ARCH_STM32
+#define atof atoff
+#endif
+
 
 void Commander::add(char id, CommandCallback onCommand, const char* label ){
   call_list[call_count] = onCommand;
@@ -255,18 +259,26 @@ void Commander::motor(FOCMotor* motor, parsed_user_command command) {
           printVerbose(F("type: "));
           if(command.has_data) motor->foc_modulation = (FOCModulationType)command.value;
           switch(motor->foc_modulation){
+            #ifndef SIMPLEFOC_DISABLE_SINE_MODULATION
             case FOCModulationType::SinePWM:
               println(F("SinePWM"));
               break;
+            #endif
+            #ifndef SIMPLEFOC_DISABLE_SV_MODULATION
             case FOCModulationType::SpaceVectorPWM:
               println(F("SVPWM"));
               break;
+            #endif
+            #ifndef SIMPLEFOC_DISABLE_TRAP120_MODULATION
             case FOCModulationType::Trapezoid_120:
               println(F("Trap 120"));
               break;
+            #endif
+            #ifndef SIMPLEFOC_DISABLE_TRAP150_MODULATION
             case FOCModulationType::Trapezoid_150:
               println(F("Trap 150"));
               break;
+            #endif
           }
           break;
         case SCMD_PWMMOD_CENTER:      // centered modulation

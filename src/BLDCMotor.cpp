@@ -147,6 +147,7 @@ void BLDCMotor::setPhaseVoltage(float Uq, float Ud, float angle_el) {
 
   switch (foc_modulation)
   {
+    #ifndef SIMPLEFOC_DISABLE_TRAP120_MODULATION
     case FOCModulationType::Trapezoid_120 :
       // see https://www.youtube.com/watch?v=InzXA7mWBWE Slide 5
       // determine the sector
@@ -174,7 +175,8 @@ void BLDCMotor::setPhaseVoltage(float Uq, float Ud, float angle_el) {
       }
 
     break;
-
+    #endif
+    #ifndef SIMPLEFOC_DISABLE_TRAP150_MODULATION
     case FOCModulationType::Trapezoid_150 :
       // see https://www.youtube.com/watch?v=InzXA7mWBWE Slide 8
       // determine the sector
@@ -207,9 +209,14 @@ void BLDCMotor::setPhaseVoltage(float Uq, float Ud, float angle_el) {
       }
 
     break;
-
+    #endif
+    #ifndef SIMPLEFOC_DISABLE_SINE_MODULATION
     case FOCModulationType::SinePWM :
+    #endif
+    #ifndef SIMPLEFOC_DISABLE_SV_MODULATION
     case FOCModulationType::SpaceVectorPWM :
+    #endif
+    #if !defined(SIMPLEFOC_DISABLE_SINE_MODULATION) || !defined(SIMPLEFOC_DISABLE_SV_MODULATION)
 
         // Sinusoidal PWM modulation
         // Inverse Park + Clarke transformation
@@ -234,6 +241,7 @@ void BLDCMotor::setPhaseVoltage(float Uq, float Ud, float angle_el) {
         //     - Both SinePWM and SpaceVectorPWM have the same form for non-centered modulation
       if (modulation_centered) {
         center = driver->voltage_limit/2;
+        #ifndef SIMPLEFOC_DISABLE_SV_MODULATION
         if (foc_modulation == FOCModulationType::SpaceVectorPWM){
           // discussed here: https://community.simplefoc.com/t/embedded-world-2023-stm32-cordic-co-processor/3107/165?u=candas1
           // a bit more info here: https://microchipdeveloper.com/mct5001:which-zsm-is-best
@@ -242,6 +250,7 @@ void BLDCMotor::setPhaseVoltage(float Uq, float Ud, float angle_el) {
           float Umax = max(Ua, max(Ub, Uc));
           center -= (Umax+Umin) / 2;
         } 
+        #endif
         Ua += center;
         Ub += center;
         Uc += center;
@@ -252,6 +261,7 @@ void BLDCMotor::setPhaseVoltage(float Uq, float Ud, float angle_el) {
         Uc -= Umin;
       }
       break;
+  #endif
   }
 
   // set the voltages in driver
