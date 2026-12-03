@@ -49,9 +49,6 @@ BLDCMotor::BLDCMotor(int pp, float _R, float _KV, float _Lq, float _Ld)
   // save phase inductance
   axis_inductance = {_Ld, _Lq};
   phase_inductance = _Lq;  // FOR BACKWARDS COMPATIBILITY
-
-  // torque control type is voltage by default
-  torque_controller = TorqueControlType::voltage;
 }
 
 
@@ -90,11 +87,18 @@ int BLDCMotor::init() {
   // if using open loop control, set a CW as the default direction if not already set
   // only if no sensor is used
   if(!sensor){
+    #if SIMPLEFOC_SPLIT_CONTROLLER
+    if (sensor_direction == Direction::UNKNOWN)
+    {
+      sensor_direction = Direction::CW;
+    }
+    #else
     if ((controller==MotionControlType::angle_openloop
       ||controller==MotionControlType::velocity_openloop)
       && (sensor_direction == Direction::UNKNOWN)) {
         sensor_direction = Direction::CW;
     }
+    #endif
   }
 
   _delay(500);
@@ -110,31 +114,16 @@ int BLDCMotor::init() {
 // disable motor driver
 void BLDCMotor::disable()
 {
-  // disable the current sense
-  if(current_sense) current_sense->disable();
-  // set zero to PWM
-  driver->setPwm(0, 0, 0);
-  // disable the driver
+  // disable driver
   driver->disable();
-  // motor status update
-  enabled = 0;
+  FOCMotor::disable();
 }
 // enable motor driver
 void BLDCMotor::enable()
 {
   // enable the driver
   driver->enable();
-  // set zero to PWM
-  driver->setPwm(0, 0, 0);
-  // enable the current sense
-  if(current_sense) current_sense->enable();
-  // reset the pids
-  PID_velocity.reset();
-  P_angle.reset();
-  PID_current_q.reset();
-  PID_current_d.reset();
-  // motor status update
-  enabled = 1;
+  FOCMotor::enable();
 }
 
 /**
@@ -158,6 +147,7 @@ void BLDCMotor::setPhaseVoltage(float Uq, float Ud, float angle_el) {
 
   switch (foc_modulation)
   {
+    #ifndef SIMPLEFOC_DISABLE_TRAP120_MODULATION
     case FOCModulationType::Trapezoid_120 :
       // see https://www.youtube.com/watch?v=InzXA7mWBWE Slide 5
       // determine the sector
@@ -185,7 +175,8 @@ void BLDCMotor::setPhaseVoltage(float Uq, float Ud, float angle_el) {
       }
 
     break;
-
+    #endif
+    #ifndef SIMPLEFOC_DISABLE_TRAP150_MODULATION
     case FOCModulationType::Trapezoid_150 :
       // see https://www.youtube.com/watch?v=InzXA7mWBWE Slide 8
       // determine the sector
@@ -218,9 +209,14 @@ void BLDCMotor::setPhaseVoltage(float Uq, float Ud, float angle_el) {
       }
 
     break;
-
+    #endif
+    #ifndef SIMPLEFOC_DISABLE_SINE_MODULATION
     case FOCModulationType::SinePWM :
+    #endif
+    #ifndef SIMPLEFOC_DISABLE_SV_MODULATION
     case FOCModulationType::SpaceVectorPWM :
+    #endif
+    #if !defined(SIMPLEFOC_DISABLE_SINE_MODULATION) || !defined(SIMPLEFOC_DISABLE_SV_MODULATION)
 
         // Sinusoidal PWM modulation
         // Inverse Park + Clarke transformation
@@ -245,6 +241,7 @@ void BLDCMotor::setPhaseVoltage(float Uq, float Ud, float angle_el) {
         //     - Both SinePWM and SpaceVectorPWM have the same form for non-centered modulation
       if (modulation_centered) {
         center = driver->voltage_limit/2;
+        #ifndef SIMPLEFOC_DISABLE_SV_MODULATION
         if (foc_modulation == FOCModulationType::SpaceVectorPWM){
           // discussed here: https://community.simplefoc.com/t/embedded-world-2023-stm32-cordic-co-processor/3107/165?u=candas1
           // a bit more info here: https://microchipdeveloper.com/mct5001:which-zsm-is-best
@@ -253,6 +250,7 @@ void BLDCMotor::setPhaseVoltage(float Uq, float Ud, float angle_el) {
           float Umax = max(Ua, max(Ub, Uc));
           center -= (Umax+Umin) / 2;
         } 
+        #endif
         Ua += center;
         Ub += center;
         Uc += center;
@@ -263,6 +261,7 @@ void BLDCMotor::setPhaseVoltage(float Uq, float Ud, float angle_el) {
         Uc -= Umin;
       }
       break;
+  #endif
   }
 
   // set the voltages in driver

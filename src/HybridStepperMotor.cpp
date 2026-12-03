@@ -20,11 +20,6 @@ HybridStepperMotor::HybridStepperMotor(int pp, float _R, float _KV, float _Lq, f
   // save phase inductance
   axis_inductance = {_Ld, _Lq};
   phase_inductance = _Lq;  // FOR BACKWARDS COMPATIBILITY
-
-
-  // torque control type is voltage by default
-  // current and foc_current not supported yet
-  torque_controller = TorqueControlType::voltage;
 }
 
 /**
@@ -74,11 +69,18 @@ int HybridStepperMotor::init()
   // if using open loop control, set a CW as the default direction if not already set
   // only if no sensor is used
   if(!sensor){
+    #if SIMPLEFOC_SPLIT_CONTROLLER
+    if (sensor_direction == Direction::UNKNOWN)
+    {
+      sensor_direction = Direction::CW;
+    }
+    #else
     if ((controller==MotionControlType::angle_openloop
       ||controller==MotionControlType::velocity_openloop)
       && (sensor_direction == Direction::UNKNOWN)) {
         sensor_direction = Direction::CW;
     }
+    #endif
   }
 
   _delay(500);
@@ -94,14 +96,9 @@ int HybridStepperMotor::init()
 // disable motor driver
 void HybridStepperMotor::disable()
 {
-  // disable the current sense
-  if(current_sense) current_sense->disable();
-  // set zero to PWM
-  driver->setPwm(0, 0, 0);
   // disable driver
   driver->disable();
-  // motor status update
-  enabled = 0;
+  FOCMotor::disable();
 }
 
 // enable motor driver
@@ -109,17 +106,7 @@ void HybridStepperMotor::enable()
 {
   // disable enable
   driver->enable();
-  // set zero to PWM
-  driver->setPwm(0, 0, 0);
-  // enable the current sense
-  if(current_sense) current_sense->enable();
-  // reset the pids
-  PID_velocity.reset();
-  P_angle.reset();
-  PID_current_q.reset();
-  PID_current_d.reset();
-  // motor status update
-  enabled = 1;
+  FOCMotor::enable();
 }
 
 
@@ -140,13 +127,20 @@ void HybridStepperMotor::setPhaseVoltage(float Uq, float Ud, float angle_el)
   _sincos(angle_el, &_sa, &_ca);
 
   switch (foc_modulation) {
+  #ifndef SIMPLEFOC_DISABLE_TRAP120_MODULATION
   case FOCModulationType::Trapezoid_120:
+  #endif
+  #ifndef SIMPLEFOC_DISABLE_TRAP150_MODULATION
   case FOCModulationType::Trapezoid_150:
+  #endif
+  #if !defined(SIMPLEFOC_DISABLE_TRAP120_MODULATION) || !defined(SIMPLEFOC_DISABLE_TRAP150_MODULATION)
     // not handled
     Ua = 0;
     Ub = 0;
     Uc = 0;
     break;
+  #endif
+  #ifndef SIMPLEFOC_DISABLE_SINE_MODULATION
   case FOCModulationType::SinePWM:
     // C phase is fixed at half-rail to provide bias point for A, B legs
     Ua = (_ca * Ud) - (_sa * Uq);
@@ -158,7 +152,8 @@ void HybridStepperMotor::setPhaseVoltage(float Uq, float Ud, float angle_el)
     Ub += center;
     Uc = center;
     break;
-
+  #endif
+  #ifndef SIMPLEFOC_DISABLE_SV_MODULATION
   case FOCModulationType::SpaceVectorPWM:
     // C phase moves in order to increase max bias on coils
     Ua = (_ca * Ud) - (_sa * Uq);
@@ -172,6 +167,7 @@ void HybridStepperMotor::setPhaseVoltage(float Uq, float Ud, float angle_el)
     Ub = Ub + Vo;
     Uc = Vo;
   }
+  #endif
   driver->setPwm(Ua, Ub, Uc);
   
 }

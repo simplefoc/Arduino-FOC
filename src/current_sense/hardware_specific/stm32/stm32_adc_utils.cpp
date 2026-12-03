@@ -2,7 +2,7 @@
 #include "stm32_mcu.h"
 #include "stm32_adc_hal.h"
 
-#if defined(_STM32_DEF_) 
+#if defined(ARDUINO_ARCH_STM32)
 
 #ifdef STM32F1xx
 #include "stm32f1xx_ll_adc.h"
@@ -11,58 +11,8 @@
 #include "stm32f7xx_ll_adc.h"
 #endif
 
+extern ADC_HANDLE_TYPE hadc[];
 
-extern ADC_HandleTypeDef hadc[];
-
-int _adcToIndex(ADC_TypeDef *AdcHandle){
-  if(AdcHandle == ADC1) return 0;
-#ifdef ADC2 // if ADC2 exists
-  else if(AdcHandle == ADC2) return 1;
-#endif
-#ifdef ADC3 // if ADC3 exists
-  else if(AdcHandle == ADC3) return 2;
-#endif
-#ifdef ADC4 // if ADC4 exists
-  else if(AdcHandle == ADC4) return 3;
-#endif
-#ifdef ADC5 // if ADC5 exists
-  else if(AdcHandle == ADC5) return 4;
-#endif
-  return 0;
-}
-int _adcToIndex(ADC_HandleTypeDef *AdcHandle){
-  return _adcToIndex(AdcHandle->Instance);
-}
-
-
-ADC_TypeDef* _indexToADC(uint8_t index){
-  switch (index) {
-    case 0:
-      return ADC1;
-      break;
-#ifdef ADC2 // if ADC2 exists
-    case 1:
-      return ADC2;
-      break;
-#endif
-#ifdef ADC3 // if ADC3 exists
-    case 2:
-      return ADC3;
-      break;
-#endif
-#ifdef ADC4 // if ADC4 exists
-    case 3:
-      return ADC4;
-      break;
-#endif
-#ifdef ADC5 // if ADC5 exists
-    case 4:
-      return ADC5;
-      break;
-#endif
-  }
-  return nullptr;
-}
 
 int _findIndexOfEntry(PinName pin) {
   // remove the ALT if it is there
@@ -123,7 +73,7 @@ int _findIndexOfLastPinMapADCEntry(int pin) {
 // returns the ADC_TypeDef pointer or nullptr if not found
 // It returns already configured ADC if possible
 // otherwise it returns the first available unconfigured ADC
-ADC_TypeDef* _findBestADCForRegularPin(int pin, ADC_HandleTypeDef adc_handles[]) {
+ADC_TypeDef* _findBestADCForRegularPin(int pin, ADC_HANDLE_TYPE adc_handles[]) {
   PinName pinName = digitalPinToPinName(pin);
   int index = _findIndexOfFirstPinMapADCEntry(pin);
   int last_index = _findIndexOfLastPinMapADCEntry(pin);
@@ -135,7 +85,7 @@ ADC_TypeDef* _findBestADCForRegularPin(int pin, ADC_HandleTypeDef adc_handles[])
       break;
     }
     int adcIndex = _adcToIndex((ADC_TypeDef*)PinMap_ADC[j].peripheral);
-    if (adc_handles[adcIndex].Instance != NP) {
+    if (ADC_INSTANCE(&adc_handles[adcIndex]) != NP) {
       // if ADC is already configured, return it
       return (ADC_TypeDef*)PinMap_ADC[j].peripheral;
     }
@@ -149,7 +99,7 @@ ADC_TypeDef* _findBestADCForRegularPin(int pin, ADC_HandleTypeDef adc_handles[])
 // each pin can be connected to multiple ADCs
 // the function will try to find a single ADC that can be used for all pins
 // if not possible it will return nullptr
-ADC_TypeDef* _findBestADCForInjectedPins(int numPins, int pins[], ADC_HandleTypeDef adc_handles[]) {
+ADC_TypeDef* _findBestADCForInjectedPins(int numPins, int pins[], ADC_HANDLE_TYPE adc_handles[]) {
 
   // assuning that there is at most 5 ADCs
   uint8_t pins_at_adc[ADC_COUNT] = {0};
@@ -186,9 +136,9 @@ ADC_TypeDef* _findBestADCForInjectedPins(int numPins, int pins[], ADC_HandleType
     SimpleFOCDebug::print(i+1);
     SimpleFOCDebug::print(" pins: ");
     SimpleFOCDebug::println(pins_at_adc[i]);
-    if (adc_handles[i].Instance != NP) {
+    if (ADC_INSTANCE(&adc_handles[i]) != NP) {
       // check if ADC injeted is already in use
-      if(!LL_ADC_INJ_IsTriggerSourceSWStart(adc_handles[i].Instance)) {
+      if(!LL_ADC_INJ_IsTriggerSourceSWStart(ADC_INSTANCE(&adc_handles[i]))) {
        SimpleFOCDebug::print("STM32-CS: ADC");
         SimpleFOCDebug::print(i+1);
         SimpleFOCDebug::println(" already in use for injected channels!");
@@ -199,8 +149,8 @@ ADC_TypeDef* _findBestADCForInjectedPins(int numPins, int pins[], ADC_HandleType
 
   // now take the first ADC that has all pins connected
   for (int i = 0; i < ADC_COUNT; i++) {
-    if (adc_handles[i].Instance != NP) {
-      if (!LL_ADC_INJ_IsTriggerSourceSWStart(adc_handles[i].Instance))
+    if (ADC_INSTANCE(&adc_handles[i]) != NP) {
+      if (!LL_ADC_INJ_IsTriggerSourceSWStart(ADC_INSTANCE(&adc_handles[i])))
         continue; // ADC already in use for injected
     }
     if (pins_at_adc[i] == no_pins) {
@@ -217,10 +167,10 @@ ADC_TypeDef* _findBestADCForInjectedPins(int numPins, int pins[], ADC_HandleType
   * @param  pin: PinName
   * @retval Valid HAL channel
   */
-uint32_t _getADCChannelFromPinMap(PinName pin)
+ADC_CHANNEL_TYPE _getADCChannelFromPinMap(PinName pin)
 {
   uint32_t function = pinmap_function(pin, PinMap_ADC);
-  uint32_t channel = _getADCChannel(STM_PIN_CHANNEL(function));
+  ADC_CHANNEL_TYPE channel = _getADCChannel(STM_PIN_CHANNEL(function));
   if (!channel)
   {
     _Error_Handler("ADC: Unknown adc channel", (int)(STM_PIN_CHANNEL(function)));
@@ -234,7 +184,7 @@ uint32_t _getADCChannelFromPinMap(PinName pin)
   * @param AdcHandle: ADC_HandleTypeDef a pointer to the ADC handle
   * @retval Valid HAL channel
   */
-uint32_t _getADCChannel(PinName pin, ADC_TypeDef *AdcHandle )
+ADC_CHANNEL_TYPE _getADCChannel(PinName pin, ADC_TypeDef *AdcHandle )
 {  
   if (AdcHandle == NP) {
     return _getADCChannelFromPinMap(pin);
@@ -246,7 +196,11 @@ uint32_t _getADCChannel(PinName pin, ADC_TypeDef *AdcHandle )
     _Error_Handler("ADC: Pin not found in PinMap_ADC", (int)pin);
   }
   // find the channel
-  uint32_t channel = 0;
+  #ifdef USE_HALV2_DRIVER
+  ADC_CHANNEL_TYPE channel = HAL_ADC_CHANNEL_NONE;
+  #else
+  ADC_CHANNEL_TYPE channel = 0;
+  #endif
   for (int i = first_ind; i <= last_ind; i++) {
     if (PinMap_ADC[i].peripheral == AdcHandle) {
       channel =_getADCChannelFromPinMap(PinMap_ADC[i].pin);
@@ -256,249 +210,17 @@ uint32_t _getADCChannel(PinName pin, ADC_TypeDef *AdcHandle )
   return channel;
 }
 
-uint32_t _getADCInjectedRank(uint8_t ind){
-  switch (ind) {
-#ifdef ADC_INJECTED_RANK_1
-    case 0:
-      return ADC_INJECTED_RANK_1;
-#endif
-#ifdef ADC_INJECTED_RANK_2
-    case 1:
-      return ADC_INJECTED_RANK_2;
-#endif
-#ifdef ADC_INJECTED_RANK_3
-    case 2:
-      return ADC_INJECTED_RANK_3;
-#endif
-#ifdef ADC_INJECTED_RANK_4
-    case 3:
-      return ADC_INJECTED_RANK_4;
-#endif
-    default:
-      return 0;
-  }
-}
-
-uint32_t _getADCRegularRank(uint8_t ind)
-{
-  switch (ind) {
-#ifdef ADC_REGULAR_RANK_1
-    case 0:
-      return ADC_REGULAR_RANK_1;
-#endif
-#ifdef ADC_REGULAR_RANK_2
-    case 1:
-      return ADC_REGULAR_RANK_2;
-#endif
-#ifdef ADC_REGULAR_RANK_3
-    case 2:
-      return ADC_REGULAR_RANK_3;
-#endif
-#ifdef ADC_REGULAR_RANK_4
-    case 3:
-      return ADC_REGULAR_RANK_4;
-#endif
-#ifdef ADC_REGULAR_RANK_5
-    case 4:
-      return ADC_REGULAR_RANK_5;
-#endif
-#ifdef ADC_REGULAR_RANK_6
-    case 5:
-      return ADC_REGULAR_RANK_6;
-#endif
-#ifdef ADC_REGULAR_RANK_7
-    case 6:
-      return ADC_REGULAR_RANK_7;
-#endif
-#ifdef ADC_REGULAR_RANK_8
-    case 7:
-      return ADC_REGULAR_RANK_8;
-#endif
-#ifdef ADC_REGULAR_RANK_9
-    case 8:
-      return ADC_REGULAR_RANK_9;
-#endif
-#ifdef ADC_REGULAR_RANK_10
-    case 9:
-      return ADC_REGULAR_RANK_10;
-#endif
-#ifdef ADC_REGULAR_RANK_11
-    case 10:
-      return ADC_REGULAR_RANK_11;
-#endif
-#ifdef ADC_REGULAR_RANK_12
-    case 11:
-      return ADC_REGULAR_RANK_12;
-#endif
-#ifdef ADC_REGULAR_RANK_13
-    case 12:
-      return ADC_REGULAR_RANK_13;
-#endif
-#ifdef ADC_REGULAR_RANK_14
-    case 13:
-      return ADC_REGULAR_RANK_14;
-#endif
-#ifdef ADC_REGULAR_RANK_15
-    case 14:
-      return ADC_REGULAR_RANK_15;
-#endif
-#ifdef ADC_REGULAR_RANK_16
-    case 15:
-      return ADC_REGULAR_RANK_16;
-#endif
-    default:
-      return 0;
-  }
-}
-
-uint32_t _getADCChannel(uint8_t ind)
-{
-  switch (ind)
-  {
-#ifdef ADC_CHANNEL_0
-    case 0:
-      return ADC_CHANNEL_0;
-#endif
-#ifdef ADC_CHANNEL_1
-    case 1:
-      return ADC_CHANNEL_1;
-#endif
-#ifdef ADC_CHANNEL_2
-    case 2:
-      return ADC_CHANNEL_2;
-#endif
-#ifdef ADC_CHANNEL_3
-    case 3:
-      return ADC_CHANNEL_3;
-#endif
-#ifdef ADC_CHANNEL_4
-    case 4:
-      return ADC_CHANNEL_4;
-#endif
-#ifdef ADC_CHANNEL_5
-    case 5:
-      return ADC_CHANNEL_5;
-#endif
-#ifdef ADC_CHANNEL_6
-    case 6:
-      return ADC_CHANNEL_6;
-#endif
-#ifdef ADC_CHANNEL_7
-    case 7:
-      return ADC_CHANNEL_7;
-#endif
-#ifdef ADC_CHANNEL_8
-    case 8:
-      return ADC_CHANNEL_8;
-#endif
-#ifdef ADC_CHANNEL_9
-    case 9:
-      return ADC_CHANNEL_9;
-#endif
-#ifdef ADC_CHANNEL_10
-    case 10:
-      return ADC_CHANNEL_10;
-#endif
-#ifdef ADC_CHANNEL_11
-    case 11:
-      return ADC_CHANNEL_11;
-#endif
-#ifdef ADC_CHANNEL_12
-    case 12:
-      return ADC_CHANNEL_12;
-#endif
-#ifdef ADC_CHANNEL_13
-    case 13:
-      return ADC_CHANNEL_13;
-#endif
-#ifdef ADC_CHANNEL_14
-    case 14:
-      return ADC_CHANNEL_14;
-#endif
-#ifdef ADC_CHANNEL_15
-    case 15:
-      return ADC_CHANNEL_15;
-#endif
-#ifdef ADC_CHANNEL_16
-    case 16:
-      return ADC_CHANNEL_16;
-#endif
-#ifdef ADC_CHANNEL_17
-    case 17:
-      return ADC_CHANNEL_17;
-#endif
-#ifdef ADC_CHANNEL_18
-    case 18:
-      return ADC_CHANNEL_18;
-#endif
-#ifdef ADC_CHANNEL_19
-    case 19:
-      return ADC_CHANNEL_19;
-#endif
-#ifdef ADC_CHANNEL_20
-    case 20:
-      return ADC_CHANNEL_20;
-#endif
-#ifdef ADC_CHANNEL_21
-    case 21:
-      return ADC_CHANNEL_21;
-#endif
-#ifdef ADC_CHANNEL_22
-    case 22:
-      return ADC_CHANNEL_22;
-#endif
-#ifdef ADC_CHANNEL_23
-    case 23:
-      return ADC_CHANNEL_23;
-#endif
-#ifdef ADC_CHANNEL_24
-    case 24:
-      return ADC_CHANNEL_24;
-#endif
-#ifdef ADC_CHANNEL_25
-    case 25:
-      return ADC_CHANNEL_25;
-#endif
-#ifdef ADC_CHANNEL_26
-    case 26:
-      return ADC_CHANNEL_26;
-#endif
-#ifdef ADC_CHANNEL_27
-    case 27:
-      return ADC_CHANNEL_27;
-#endif
-#ifdef ADC_CHANNEL_28
-    case 28:
-      return ADC_CHANNEL_28;
-#endif
-#ifdef ADC_CHANNEL_29
-    case 29:
-      return ADC_CHANNEL_29;
-#endif
-#ifdef ADC_CHANNEL_30
-    case 30:
-      return ADC_CHANNEL_30;
-#endif
-#ifdef ADC_CHANNEL_31
-    case 31:
-      return ADC_CHANNEL_31;
-#endif
-    default:
-      return 0;
-  }
-}
-
 
 // returns 0 if no interrupt is needed, 1 if interrupt is needed
 uint32_t _initTimerInterruptDownsampling(Stm32CurrentSenseParams* cs_params, STM32DriverParams* driver_params, Stm32AdcInterruptConfig& adc_interrupt_config){
 
   // If DIR is 0 (upcounting), the next event is high-side active (PWM rising edge)
   // If DIR is 1 (downcounting), the next event is low-side active (PWM falling edge)
-  bool next_event_high_side = (cs_params->timer_handle->Instance->CR1 & TIM_CR1_DIR) == 0;
+  bool next_event_high_side = (TIMER_INSTANCE(cs_params->timer_handle)->CR1 & TIM_CR1_DIR) == 0;
   
   // if timer has repetition counter - it will downsample using it
   // and it does not need the software downsample
-  if( IS_TIM_REPETITION_COUNTER_INSTANCE(cs_params->timer_handle->Instance) ){
+  if( IS_TIM_REPETITION_COUNTER_INSTANCE(TIMER_INSTANCE(cs_params->timer_handle)) ){
     // adjust the initial timer state such that the trigger 
     //   - only necessary for the timers that have repetition counters
     //   - basically make sure that the next trigger event is the one that is expected (high-side first then low-side)
@@ -508,14 +230,14 @@ uint32_t _initTimerInterruptDownsampling(Stm32CurrentSenseParams* cs_params, STM
       if(driver_params->timers_handle[i] == NP) continue; // skip if not set
       if(next_event_high_side){
         // Set DIR bit to 0 (downcounting)
-        driver_params->timers_handle[i]->Instance->CR1 |= TIM_CR1_DIR;
+        TIMER_INSTANCE(driver_params->timers_handle[i])->CR1 |= TIM_CR1_DIR;
         // Set CNT to ARR so it starts upcounting from the top
-        driver_params->timers_handle[i]->Instance->CNT =  driver_params->timers_handle[i]->Instance->ARR;
+        TIMER_INSTANCE(driver_params->timers_handle[i])->CNT =  TIMER_INSTANCE(driver_params->timers_handle[i])->ARR;
       }else{
         // Set DIR bit to 0 (upcounting)
-        driver_params->timers_handle[i]->Instance->CR1 &= ~TIM_CR1_DIR;
+        TIMER_INSTANCE(driver_params->timers_handle[i])->CR1 &= ~TIM_CR1_DIR;
         // Set CNT to ARR so it starts upcounting from zero
-        driver_params->timers_handle[i]->Instance->CNT = 0;// driver_params->timers_handle[i]->Instance->ARR;
+        TIMER_INSTANCE(driver_params->timers_handle[i])->CNT = 0;// driver_params->timers_handle[i]->Instance->ARR;
       }
     }
     return 0; // no interrupt is needed, the timer will handle the downsampling
@@ -538,7 +260,7 @@ uint32_t _initTimerInterruptDownsampling(Stm32CurrentSenseParams* cs_params, STM
 }
 
 // returns 0 if no downsampling is needed, 1 if downsampling is needed, 2 if error
-uint8_t _handleInjectedConvCpltCallback(ADC_HandleTypeDef *AdcHandle, Stm32AdcInterruptConfig& adc_interrupt_config, uint32_t adc_val[4]) {
+uint8_t _handleInjectedConvCpltCallback(ADC_HANDLE_TYPE *AdcHandle, Stm32AdcInterruptConfig& adc_interrupt_config, uint32_t adc_val[4]) {
   #ifndef ADC_INJECTED_RANK_1
     return 0; // error: function not available
   #else
@@ -606,7 +328,7 @@ uint32_t last_channel[ADC_COUNT] = {0,0,0,0,0};
  */
 float _readRegularADCVoltage(const int pin){
 
-  ADC_HandleTypeDef* hadc = _get_adc_handles();
+  ADC_HANDLE_TYPE* hadc = _get_adc_handles();
 
   int adc_index = NOT_SET;
   for(int i = 0; i < ADC_COUNT; i++){
@@ -626,8 +348,8 @@ float _readRegularADCVoltage(const int pin){
     } 
     adc_index = _adcToIndex(adc_instance);
 
-    ADC_HandleTypeDef adc_handle = hadc[adc_index];
-    if (adc_handle.Instance == NP) {
+    ADC_HANDLE_TYPE &adc_handle = hadc[adc_index];
+    if (ADC_INSTANCE(&adc_handle) == NP) {
   #ifdef SIMPLEFOC_STM32_DEBUG
       SIMPLEFOC_DEBUG("STM32-CS: WARN: ADC not configured, need to configure it: ADC", adc_index+1);
   #endif
@@ -648,7 +370,9 @@ float _readRegularADCVoltage(const int pin){
   last_channel[adc_index] = channel;
   }
   
-
+  #ifdef USE_HALV2_DRIVER
+  //TODO
+  #else
   ADC_ChannelConfTypeDef sConfig = {0};
   sConfig.Channel = last_channel[adc_index];
   // the shortes possible sampling time 
@@ -706,8 +430,9 @@ float _readRegularADCVoltage(const int pin){
   // Timeout of 1ms should be more than enough
   if (HAL_ADC_PollForConversion(&hadc[adc_index], 1) == HAL_OK) {
     uint32_t raw = HAL_ADC_GetValue(&hadc[adc_index]);
-    return raw * 3.3f / 4096.0f; // assuming 12-bit ADC and 3.3V reference
+    return raw * 3.3f / 4095.0f; // assuming 12-bit ADC and 3.3V reference
   }
+  #endif
   
 #ifdef SIMPLEFOC_STM32_DEBUG
   SIMPLEFOC_DEBUG("STM32-CS: ERR: Regular conversion timeout");
