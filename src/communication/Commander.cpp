@@ -10,7 +10,7 @@ Commander::Commander(char eol, bool echo){
   this->echo = echo;
 }
 
-#ifdef ARDUINO_ARCH_STM32
+#if defined(ARDUINO_ARCH_STM32) || defined(ARDUINO_ARCH_ESP32)
 #define atof atoff
 #endif
 
