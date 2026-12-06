@@ -25,10 +25,10 @@ int _stm32_scoreCombination(int numPins, PinMap* pinTimers[]) {
 
   // TODO penalize combinations that re-use the same timers used by other motors
   
-  // check for inverted channels
+  // check for inverted channels on non-6pwm. They must all be the same
   if (numPins < 6) {
     for (int i=0; i<numPins; i++) {
-      if (STM_PIN_INVERTED(pinTimers[i]->function))
+      if (STM_PIN_INVERTED(pinTimers[i]->function) != STM_PIN_INVERTED(pinTimers[0]->function))
         return -3; // bad combination - inverted channel used in non-hardware 6pwm
     }
   }
@@ -51,46 +51,75 @@ int _stm32_scoreCombination(int numPins, PinMap* pinTimers[]) {
     }
     if (!found) score++;
   }
-  if (numPins==6) {
+  if (numPins%2 == 0 && numPins > 6) {
     // check for inverted channels - best: 1 timer, 3 channels, 3 matching inverted channels
     //                                     >1 timer, 3 channels, 3 matching inverted channels
     //                                     1 timer, 6 channels (no inverted channels)
     //                                     >1 timer, 6 channels (no inverted channels)
     // check for inverted high-side channels
-    if (STM_PIN_INVERTED(pinTimers[0]->function) || STM_PIN_INVERTED(pinTimers[2]->function) || STM_PIN_INVERTED(pinTimers[4]->function))
-      return -5; // bad combination - inverted channel used on high-side channel
-    if (pinTimers[0]->peripheral == pinTimers[1]->peripheral
-        && pinTimers[2]->peripheral == pinTimers[3]->peripheral
-        && pinTimers[4]->peripheral == pinTimers[5]->peripheral
-        && STM_PIN_CHANNEL(pinTimers[0]->function) == STM_PIN_CHANNEL(pinTimers[1]->function)
-        && STM_PIN_CHANNEL(pinTimers[2]->function) == STM_PIN_CHANNEL(pinTimers[3]->function)
-        && STM_PIN_CHANNEL(pinTimers[4]->function) == STM_PIN_CHANNEL(pinTimers[5]->function)
-        && STM_PIN_INVERTED(pinTimers[1]->function) && STM_PIN_INVERTED(pinTimers[3]->function) && STM_PIN_INVERTED(pinTimers[5]->function)) {
-          // hardware 6pwm, score <10
+    bool uniform_channel = true, uniform_periph = true, lowside_inverted = true, highside_inverted = false, missing_deadtime = false;
+    for (size_t i = 0; i < numPins; i+=2)
+    {
+      if (STM_PIN_INVERTED(pinTimers[i]->function))
+      {
+        highside_inverted = true;
+      }
+      // TODO F37xxx doesn't support dead-time insertion, it has no TIM1/TIM8
+      // F301, F302 --> 6 channels, but only 1-3 have dead-time insertion
+      // TIM2/TIM3/TIM4/TIM5 don't do dead-time insertion
+      // TIM15/TIM16/TIM17 do dead-time insertion only on channel 1
 
-          // TODO F37xxx doesn't support dead-time insertion, it has no TIM1/TIM8
-          // F301, F302 --> 6 channels, but only 1-3 have dead-time insertion
-          // TIM2/TIM3/TIM4/TIM5 don't do dead-time insertion
-          // TIM15/TIM16/TIM17 do dead-time insertion only on channel 1
-
-          // TODO check these defines
-          #if defined(STM32F4xx_HAL_TIM_H) || defined(STM32F3xx_HAL_TIM_H) || defined(STM32F2xx_HAL_TIM_H) || defined(STM32F1xx_HAL_TIM_H) || defined(STM32F100_HAL_TIM_H) || defined(STM32FG0x1_HAL_TIM_H)  || defined(STM32G0x0_HAL_TIM_H) 
-          if (STM_PIN_CHANNEL(pinTimers[0]->function)>3 || STM_PIN_CHANNEL(pinTimers[2]->function)>3 || STM_PIN_CHANNEL(pinTimers[4]->function)>3 )
-            return -8; // channel 4 does not have dead-time insertion
-          #endif
-          #ifdef STM32G4xx_HAL_TIM_H
-          if (STM_PIN_CHANNEL(pinTimers[0]->function)>4 || STM_PIN_CHANNEL(pinTimers[2]->function)>4 || STM_PIN_CHANNEL(pinTimers[4]->function)>4 )
-            return -8; // channels 5 & 6 do not have dead-time insertion
-          #endif
-        }
-    else {
+      // TODO check these defines
+      #if defined(STM32F4xx_HAL_TIM_H) || defined(STM32F3xx_HAL_TIM_H) || defined(STM32F2xx_HAL_TIM_H) || defined(STM32F1xx_HAL_TIM_H) || defined(STM32F100_HAL_TIM_H) || defined(STM32FG0x1_HAL_TIM_H)  || defined(STM32G0x0_HAL_TIM_H) 
+      if (STM_PIN_CHANNEL(pinTimers[i]->function)>3)
+      {
+        missing_deadtime = true; // channel 4 does not have dead-time insertion
+      }
+      #endif
+      #ifdef STM32G4xx_HAL_TIM_H
+      if (STM_PIN_CHANNEL(pinTimers[i]->function)>4)
+      {
+        missing_deadtime = true; // channel 5 and 6 does not have dead-time insertion
+      }
+      #endif
+      if (pinTimers[i]->peripheral != pinTimers[i+1]->peripheral)
+      {
+        uniform_periph = false;
+      }
+      if (STM_PIN_CHANNEL(pinTimers[i]->function) != STM_PIN_CHANNEL(pinTimers[i+1]->function))
+      {
+        uniform_channel = false;
+      }
+      if (!STM_PIN_INVERTED(pinTimers[i+1]->function))
+      {
+        lowside_inverted = false;
+      }
+    }
+    bool hardwarepwm = uniform_channel && uniform_periph && lowside_inverted && !highside_inverted;
+    
+    if (hardwarepwm) {
+      // hardware 6pwm, score <10
+      if (missing_deadtime)
+      {
+        return -8;
+      }
+    }
+    else 
+    {
+      //check for non-inverted highside channels
+      if (highside_inverted)
+      {
+        return -5; // bad combination - inverted channel used on high-side channel
+      }
       // check for inverted low-side channels
-      if (STM_PIN_INVERTED(pinTimers[1]->function) || STM_PIN_INVERTED(pinTimers[3]->function) || STM_PIN_INVERTED(pinTimers[5]->function))
+      if (!lowside_inverted)
+      {
         return -6; // bad combination - inverted channel used on low-side channel in software 6-pwm
-      if (pinTimers[0]->peripheral != pinTimers[1]->peripheral
-        || pinTimers[2]->peripheral != pinTimers[3]->peripheral
-        || pinTimers[4]->peripheral != pinTimers[5]->peripheral)
+      }
+      if (!uniform_periph)
+      {
         return -7; // bad combination - non-matching timers for H/L side in software 6-pwm
+      }
       score += 10; // software 6pwm, score >10
     }
   }
@@ -132,9 +161,9 @@ int _stm32_findIndexOfLastPinMapEntry(int pin) {
 #define NOT_FOUND 1000
 
 int _stm32_findBestTimerCombination(int numPins, int index, int pins[], PinMap* pinTimers[]) {
-  PinMap* searchArray[6] = { NULL, NULL, NULL, NULL, NULL, NULL };
+  PinMap** searchArray = reinterpret_cast<PinMap**>(alloca(numPins*sizeof(PinMap*)));
   for (int j=0;j<numPins;j++)
-        searchArray[j] = pinTimers[j];
+    searchArray[j] = pinTimers[j];
   int bestScore = NOT_FOUND;
   int startIndex = _stm32_findIndexOfFirstPinMapEntry(pins[index]);
   int endIndex = _stm32_findIndexOfLastPinMapEntry(pins[index]);
