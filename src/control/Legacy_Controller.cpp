@@ -128,7 +128,19 @@ float Legacy_Controller::Control(float input, float dt)
 			// this function updates the shaft_angle and shaft_velocity
 			// returns the voltage or current that is to be set to the motor (depending on torque control mode)
 			// returned values correspond to the voltage_limit and current_limit
-			current_setpoint = motor->angleOpenloop(shaft_angle_sp, dt); 
+			motor->angleOpenloop(shaft_angle_sp, dt); 
+			if (motor->shaft_angle != shaft_angle_sp)
+			{
+				shaft_velocity = motor->velocity_limit;
+			}
+			else
+			{
+				shaft_velocity = 0;
+			}
+			if (torque_controller == TorqueControlType::voltage)
+				current_setpoint = motor->voltage_limit;
+			else
+				current_setpoint = motor->current_limit;
 			break;
 		default:
 			SimpleFOCDebug::println("Legacy Controller Error: Unknown motion mode!");
