@@ -70,6 +70,8 @@ void LowsideCurrentSense::calibrateOffsets(){
     offset_ia = 0;
     offset_ib = 0;
     offset_ic = 0;
+    // wait for the first ADC conversion, before it the readings are 0 (negligible next to the 2 s calibration)
+    _delay(10);
     // read the adc voltage 1000 times ( arbitrary number )
     for (int i = 0; i < calibration_rounds; i++) {
         _startADC3PinConversionLowSide();
