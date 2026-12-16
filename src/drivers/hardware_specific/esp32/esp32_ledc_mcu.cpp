@@ -102,12 +102,17 @@ bool _ledcAttachChannelAdvanced(uint8_t pin, int _channel, int _group, uint32_t 
   if (inverted) pin_high_level = !pin_high_level;
 
   uint32_t duty = ledc_get_duty(group, channel);
+  // zero the config: ESP-IDF 6 added the `deconfigure` field, and if it is left
+  // uninitialised (non-zero) ledc_channel_config() releases the pin and still returns ESP_OK
   ledc_channel_config_t ledc_channel;
+  memset(&ledc_channel, 0, sizeof(ledc_channel));
   ledc_channel.speed_mode = group;
   ledc_channel.sleep_mode = LEDC_SLEEP_MODE_KEEP_ALIVE;
   ledc_channel.channel =  channel;
   ledc_channel.timer_sel = LEDC_TIMER_0;
-  ledc_channel.intr_type = LEDC_INTR_DISABLE;
+#if ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(6, 0, 0)
+  ledc_channel.intr_type = LEDC_INTR_DISABLE; // deprecated in ESP-IDF 6
+#endif
   ledc_channel.gpio_num = esp32_gpio_nr(pin);
   ledc_channel.duty = duty;
   ledc_channel.hpoint = 0;
