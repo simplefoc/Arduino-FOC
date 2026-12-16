@@ -125,6 +125,15 @@ void _notifyLowSideUsingComparator(int group_id){
   group_pins_used[group_id] +=1;
 }
 
+// returns the index of the timer in the group
+// -1 if the timer is not found
+int _findTimerIndex(int group, mcpwm_timer_handle_t timer){
+  for(int i=0; i<3; i++){
+    if(timers[group][i] == timer) return i;
+  }
+  return -1;
+}
+
 // checking if group has pins available
 bool _hasAvailablePins(int group, int no_pins){
   if(group_pins_used[group] + no_pins > 6){
@@ -252,16 +261,14 @@ int _findBestGroup(int no_pins, long pwm_freq, int* group, int* timer){
 // configuring center aligned pwm
 // More info here: https://docs.espressif.com/projects/esp-idf/en/v5.1.4/esp32/api-reference/peripherals/mcpwm.html#symmetric-dual-edge-active-low
 int _configureCenterAlign(mcpwm_gen_handle_t gena, mcpwm_cmpr_handle_t cmpa, bool inverted = false){
-    if(inverted)
-      return mcpwm_generator_set_actions_on_compare_event(gena,
-                      MCPWM_GEN_COMPARE_EVENT_ACTION(MCPWM_TIMER_DIRECTION_UP, cmpa, MCPWM_GEN_ACTION_HIGH),
-                      MCPWM_GEN_COMPARE_EVENT_ACTION(MCPWM_TIMER_DIRECTION_DOWN, cmpa, MCPWM_GEN_ACTION_LOW),
-                      MCPWM_GEN_COMPARE_EVENT_ACTION_END());
-   else
-      return mcpwm_generator_set_actions_on_compare_event(gena,
-                      MCPWM_GEN_COMPARE_EVENT_ACTION(MCPWM_TIMER_DIRECTION_UP, cmpa, MCPWM_GEN_ACTION_LOW),
-                      MCPWM_GEN_COMPARE_EVENT_ACTION(MCPWM_TIMER_DIRECTION_DOWN, cmpa, MCPWM_GEN_ACTION_HIGH),
-                      MCPWM_GEN_COMPARE_EVENT_ACTION_END());
+    // one action per call: the variadic mcpwm_generator_set_actions_on_compare_event() was removed in ESP-IDF 6
+    mcpwm_generator_action_t on_up   = inverted ? MCPWM_GEN_ACTION_HIGH : MCPWM_GEN_ACTION_LOW;
+    mcpwm_generator_action_t on_down = inverted ? MCPWM_GEN_ACTION_LOW : MCPWM_GEN_ACTION_HIGH;
+    int err = mcpwm_generator_set_action_on_compare_event(gena,
+                      MCPWM_GEN_COMPARE_EVENT_ACTION(MCPWM_TIMER_DIRECTION_UP, cmpa, on_up));
+    if(err != ESP_OK) return err;
+    return mcpwm_generator_set_action_on_compare_event(gena,
+                      MCPWM_GEN_COMPARE_EVENT_ACTION(MCPWM_TIMER_DIRECTION_DOWN, cmpa, on_down));
 }
 
 

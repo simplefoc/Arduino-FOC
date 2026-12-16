@@ -10,6 +10,12 @@
 #include "soc/mcpwm_struct.h"
 #include "esp_idf_version.h"  
 
+// ESP-IDF 6 removed SOC_MCPWM_GROUPS from soc_caps.h, the number of groups is now in the hal
+#ifndef SOC_MCPWM_GROUPS
+#include "hal/mcpwm_ll.h"
+#define SOC_MCPWM_GROUPS MCPWM_LL_GET(GROUP_NUM)
+#endif
+
 // version check - this mcpwm driver is specific for ESP-IDF 5.x and arduino-esp32 3.x
 #if ESP_IDF_VERSION  < ESP_IDF_VERSION_VAL(5, 0, 0) 
 #error SimpleFOC: ESP-IDF version 4 or lower detected. Please update to ESP-IDF 5.x and Arduino-esp32 3.0 (or higher)
@@ -163,6 +169,14 @@ void _forcePhaseState(mcpwm_gen_handle_t generator_high, mcpwm_gen_handle_t gene
  * @param group_id - mcpwm group id
  */
 void _notifyLowSideUsingComparator(int group_id);
+
+/**
+ * function finding the index of a timer in its group
+ * @param group - group of the mcpwm
+ * @param timer - timer handle
+ * @returns index of the timer in the group, -1 if not found
+ */
+int _findTimerIndex(int group, mcpwm_timer_handle_t timer);
 
 #endif
 #endif

@@ -10,7 +10,6 @@
 #endif
 
 #include "../../../drivers/hardware_specific/esp32/esp32_driver_mcpwm.h"
-#include "../../../drivers/hardware_specific/esp32/mcpwm_private.h"
 
 #include "driver/mcpwm_prelude.h"
 #include "soc/mcpwm_reg.h"
@@ -45,6 +44,28 @@
  *  Low side adc reading implementation
 */
 
+// Timers that already have the low-side on_full callback registered.
+// Tracked here so the code does not need ESP-IDF's private mcpwm_timer_t struct,
+// whose layout changes between ESP-IDF versions.
+#define SIMPLEFOC_ESP32_MAX_LOWSIDE_TIMERS 6
+static mcpwm_timer_handle_t lowside_callback_timers[SIMPLEFOC_ESP32_MAX_LOWSIDE_TIMERS] = {nullptr};
+
+static bool _hasLowSideCallback(mcpwm_timer_handle_t timer){
+  for(int i=0; i<SIMPLEFOC_ESP32_MAX_LOWSIDE_TIMERS; i++){
+    if(lowside_callback_timers[i] == timer) return true;
+  }
+  return false;
+}
+
+static void _markLowSideCallback(mcpwm_timer_handle_t timer){
+  for(int i=0; i<SIMPLEFOC_ESP32_MAX_LOWSIDE_TIMERS; i++){
+    if(lowside_callback_timers[i] == nullptr){
+      lowside_callback_timers[i] = timer;
+      return;
+    }
+  }
+}
+
 
 // function reading an ADC value and returning the read voltage
 float IRAM_ATTR _readADCVoltageLowSide(const int pin, const void* cs_params){
@@ -69,12 +90,12 @@ void* IRAM_ATTR _configureADCLowSide(const void* driver_params, const int pinA,c
   // the easiest way that I've found to check if timer is running
   // is to start it and stop it
   ESP32MCPWMDriverParams *p = (ESP32MCPWMDriverParams*)driver_params;
-  mcpwm_timer_t* t = (mcpwm_timer_t*) p->timers[0];
+  mcpwm_timer_handle_t t = p->timers[0];
 
   // check if low side callback is already set
   // if it is, return error
-  if(t->on_full != nullptr){
-    SIMPLEFOC_ESP32_CS_DEBUG("ERROR: Low side callback is already set. Cannot set it again for timer: "+String(t->timer_id)+", group: "+String(t->group->group_id));
+  if(_hasLowSideCallback(t)){
+    SIMPLEFOC_ESP32_CS_DEBUG("ERROR: Low side callback is already set. Cannot set it again for timer: "+String(_findTimerIndex(p->group_id, t))+", group: "+String(p->group_id));
     return SIMPLEFOC_CURRENT_SENSE_INIT_FAILED;
   }
 
@@ -95,7 +116,6 @@ void* IRAM_ATTR _configureADCLowSide(const void* driver_params, const int pinA,c
     }
   }
 
-  t->user_data = params;
   params->adc_voltage_conv = (_ADC_VOLTAGE)/(_ADC_RESOLUTION);
   params->no_adc_channels = no_adc_channels;
   return params;
@@ -160,8 +180,9 @@ void* IRAM_ATTR _driverSyncLowSide(void* driver_params, void* cs_params){
   pinMode(DEBUGPIN, OUTPUT);
 #endif
   ESP32MCPWMDriverParams *p = (ESP32MCPWMDriverParams*)driver_params;
-  mcpwm_timer_t* t = (mcpwm_timer_t*) p->timers[0];
+  mcpwm_timer_handle_t t = p->timers[0];
   int group_id = p->group_id;
+  int timer_id = _findTimerIndex(group_id, t);
 
   
   ESP32CurrentSenseParams *cs = (ESP32CurrentSenseParams*)cs_params;
@@ -200,7 +221,7 @@ void* IRAM_ATTR _driverSyncLowSide(void* driver_params, void* cs_params){
     CHECK_CS_ERR(mcpwm_comparator_register_event_callbacks((mcpwm_cmpr_handle_t)cs->pretrig_comparator, &cmp_cbs, cs_params),
                 "Failed to register comparator callback");
 
-    SIMPLEFOC_ESP32_CS_DEBUG("MCPWM"+String(group_id)+" Timer "+String(t->timer_id)+" pretrigger comparator configured.");
+    SIMPLEFOC_ESP32_CS_DEBUG("MCPWM"+String(group_id)+" Timer "+String(timer_id)+" pretrigger comparator configured.");
     // notify the driver code that low side is uses one comparator
     _notifyLowSideUsingComparator(group_id);
 
@@ -211,8 +232,8 @@ void* IRAM_ATTR _driverSyncLowSide(void* driver_params, void* cs_params){
 
     // check if low side callback is already set
     // if it is, return error
-    if(t->on_full != nullptr){
-      SIMPLEFOC_ESP32_CS_DEBUG("ERROR: Low side callback is already set. Cannot set it again for timer: "+String(t->timer_id)+", group: "+String(t->group->group_id));
+    if(_hasLowSideCallback(t)){
+      SIMPLEFOC_ESP32_CS_DEBUG("ERROR: Low side callback is already set. Cannot set it again for timer: "+String(timer_id)+", group: "+String(group_id));
       return SIMPLEFOC_CURRENT_SENSE_INIT_FAILED;
     }
      // set the callback for the low side current sensing
@@ -224,18 +245,19 @@ void* IRAM_ATTR _driverSyncLowSide(void* driver_params, void* cs_params){
     auto cbs = mcpwm_timer_event_callbacks_t{
       .on_full = _mcpwmTriggerADCCallback,
     };
-    SIMPLEFOC_ESP32_CS_DEBUG("Timer "+String(t->timer_id)+" enable interrupt callback.");
-    // set the timer state to init (so that we can call the `mcpwm_timer_register_event_callbacks` )
-    // this is a hack, as this function is not supposed to be called when the timer is running
-    // the timer does not really go to the init state!
-    t->fsm = MCPWM_TIMER_FSM_INIT;
+    SIMPLEFOC_ESP32_CS_DEBUG("Timer "+String(timer_id)+" enable interrupt callback.");
+    // the callbacks can only be registered while the timer is in the init state,
+    // so disable the timer, register the callback and enable it again.
+    // mcpwm_timer_disable() does not stop the counter, so the pwm keeps running,
+    // and mcpwm_timer_enable() enables the interrupt installed by the registration.
+    CHECK_CS_ERR(mcpwm_timer_disable(t), "Failed to disable the timer!");
     // set the callback
     CHECK_CS_ERR(mcpwm_timer_register_event_callbacks(t, &cbs, cs_params), "Failed to set low side callback");
-    // set the timer state to enabled again
-    t->fsm = MCPWM_TIMER_FSM_ENABLE;
-    CHECK_CS_ERR(esp_intr_enable(t->intr), "Failed to enable low-side interrupts!");
+    // enable the timer (and its interrupt) again
+    CHECK_CS_ERR(mcpwm_timer_enable(t), "Failed to enable low-side interrupts!");
+    _markLowSideCallback(t);
 
-    SIMPLEFOC_ESP32_CS_DEBUG("MCPWM"+String(group_id)+" Timer "+String(t->timer_id)+" on_full callback configured.");
+    SIMPLEFOC_ESP32_CS_DEBUG("MCPWM"+String(group_id)+" Timer "+String(timer_id)+" on_full callback configured.");
   }
 
 
