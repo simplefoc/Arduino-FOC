@@ -570,7 +570,7 @@ int FOCMotor::tuneCurrentController(float bandwidth) {
   motor_status = FOCMotorStatus::motor_calibrating;
   PID_current_q.P = axis_inductance.q * (_2PI * bandwidth);
   PID_current_q.I = phase_resistance * (_2PI * bandwidth);
-  PID_current_d.P = _isset(axis_inductance.d) ? axis_inductance.d * (_2PI * bandwidth) : phase_inductance * (_2PI * bandwidth);
+  PID_current_d.P = _isset(axis_inductance.d) ? axis_inductance.d * (_2PI * bandwidth) : axis_inductance.q * (_2PI * bandwidth);
   PID_current_d.I = phase_resistance * (_2PI * bandwidth);
   LPF_current_d.Tf = 1.0f / (_2PI * bandwidth * 5.0f); // filter cutoff at 5x bandwidth
   LPF_current_q.Tf = 1.0f / (_2PI * bandwidth * 5.0f); // filter cutoff at 5x bandwidth
