@@ -63,7 +63,7 @@ void setup() {
   // add target command T
   command.add('T', doTarget, "target angle");
   command.add('L', doLimit, "voltage limit");
-  command.add('V', doLimit, "movement velocity");
+  command.add('V', doVelocity, "movement velocity");
 
   Serial.println("Motor ready!");
   Serial.println("Set target position [rad]");
