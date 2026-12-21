@@ -545,9 +545,6 @@ void FOCMotor::updateMotionControlType(MotionControlType new_motion_controller) 
 
 
 int FOCMotor::tuneCurrentController(float bandwidth) {
-  auto old_status = motor_status;
-  motor_status = FOCMotorStatus::motor_calibrating;
-
   if (bandwidth <= 0.0f) {
     // check bandwidth is positive
     SIMPLEFOC_MOTOR_ERROR("Fail. BW <= 0");
@@ -569,6 +566,8 @@ int FOCMotor::tuneCurrentController(float bandwidth) {
     axis_inductance = {phase_inductance, phase_inductance};
   }
 
+  auto old_status = motor_status;
+  motor_status = FOCMotorStatus::motor_calibrating;
   PID_current_q.P = axis_inductance.q * (_2PI * bandwidth);
   PID_current_q.I = phase_resistance * (_2PI * bandwidth);
   PID_current_d.P = _isset(axis_inductance.d) ? axis_inductance.d * (_2PI * bandwidth) : phase_inductance * (_2PI * bandwidth);
