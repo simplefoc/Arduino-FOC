@@ -30,6 +30,7 @@ public:
 protected:
     unsigned long timestamp_prev;  //!< Last execution timestamp
     float y_prev; //!< filtered value in previous execution step 
+    bool initialized; //!< true after first sample has been processed
 };
 
 #endif // LOWPASS_FILTER_H
