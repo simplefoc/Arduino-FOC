@@ -328,6 +328,9 @@ int FOCMotor::characteriseMotor(float voltage, float correction_factor=1.0f){
 // utility function intended to be used with serial plotter to monitor motor variables
 // significantly slowing the execution down!!!!
 void FOCMotor::monitor() {
+#ifdef SIMPLEFOC_DISABLE_MONITOR
+  return;
+#else
   if( !monitor_downsample || monitor_cnt++ < (monitor_downsample-1) ) return;
   monitor_cnt = 0;
   if(!monitor_port) return;
@@ -388,6 +391,7 @@ void FOCMotor::monitor() {
     if(monitor_end_char) monitor_port->println(monitor_end_char);
     else monitor_port->println("");
   }
+#endif
 }   
 
 
