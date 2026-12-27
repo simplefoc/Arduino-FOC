@@ -121,7 +121,7 @@ static bool IRAM_ATTR _mcpwmTriggerADCCallback(mcpwm_timer_handle_t tim, const m
 #ifdef SIMPLEFOC_ESP32_INTERRUPT_DEBUG // debugging toggle pin to measure the time of the interrupt with oscilloscope
   gpio_set_level(GPIO_NUM,0); //cca 250ns for on+off
 #endif
-  return true;
+  return false;
 }
 
 // Comparator on_reach callback: sample ADC pre-trigger
@@ -130,7 +130,7 @@ static bool IRAM_ATTR _mcpwmTriggerADCCallback(mcpwm_timer_handle_t tim, const m
 static bool IRAM_ATTR _mcpwmComparatorADCCallback(mcpwm_cmpr_handle_t cmpr, const mcpwm_compare_event_data_t* edata, void* user_data){
   // Only trigger on down-count direction
   if(edata->direction != MCPWM_TIMER_DIRECTION_UP){
-    return true;
+    return false;
   }
 
   ESP32CurrentSenseParams *p = (ESP32CurrentSenseParams*)user_data;
@@ -152,7 +152,7 @@ static bool IRAM_ATTR _mcpwmComparatorADCCallback(mcpwm_cmpr_handle_t cmpr, cons
 #ifdef SIMPLEFOC_ESP32_INTERRUPT_DEBUG
   gpio_set_level(GPIO_NUM,0);
 #endif
-  return true;
+  return false;
 }
 
 void* IRAM_ATTR _driverSyncLowSide(void* driver_params, void* cs_params){
