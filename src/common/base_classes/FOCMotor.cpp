@@ -674,6 +674,13 @@ void FOCMotor::loopFOC() {
       SIMPLEFOC_MOTOR_ERROR("no torque control selected!");
       break;
   }
+  // limit the combined d/q voltage vector magnitude to voltage_limit
+  float voltage_magnitude_sq = voltage.q * voltage.q + voltage.d * voltage.d;
+  if (voltage_limit > 0.0f && voltage_magnitude_sq > voltage_limit * voltage_limit) {
+    float voltage_scale = voltage_limit / sqrtf(voltage_magnitude_sq);
+    voltage.q *= voltage_scale;
+    voltage.d *= voltage_scale;
+  }
   // set the phase voltage - FOC heart function :)
   setPhaseVoltage(voltage.q, voltage.d, electrical_angle);
 }
