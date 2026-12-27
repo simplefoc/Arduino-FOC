@@ -35,14 +35,32 @@
 uint16_t wrapvalues[NUM_PWM_SLICES];
 
 
-// TODO add checks which channels are already used...
+uint resolvePin(int pin_nr) {
+#if defined(USE_ARDUINO_PINOUT)
+	return (uint)digitalPinToPinName(pin_nr);
+#else
+	return (uint)pin_nr;
+#endif
+}
+
+// check that no two pins map to the same PWM slice/channel pair,
+// which would make the phases overwrite each other's compare value
+bool checkUniquePWMChannels(const int* pin_nrs, int count) {
+	for (int i = 0; i < count; i++) {
+		uint pin_i = resolvePin(pin_nrs[i]);
+		for (int j = i + 1; j < count; j++) {
+			uint pin_j = resolvePin(pin_nrs[j]);
+			if (pwm_gpio_to_slice_num(pin_i) == pwm_gpio_to_slice_num(pin_j) &&
+			    pwm_gpio_to_channel(pin_i) == pwm_gpio_to_channel(pin_j)) {
+				return false;
+			}
+		}
+	}
+	return true;
+}
 
 void setupPWM(int pin_nr, long pwm_frequency, bool invert, RP2040DriverParams* params, uint8_t index) {
-	#if defined(USE_ARDUINO_PINOUT)
-	uint pin = (uint)digitalPinToPinName(pin_nr);		// we could check for -DBOARD_HAS_PIN_REMAP ?
-	#else
-	uint pin = (uint)pin_nr;
-	#endif
+	uint pin = resolvePin(pin_nr);
 	gpio_set_function(pin, GPIO_FUNC_PWM);
 	uint slice = pwm_gpio_to_slice_num(pin);
 	uint chan = pwm_gpio_to_channel(pin);
@@ -111,6 +129,8 @@ void* _configure1PWM(long pwm_frequency, const int pinA) {
 
 
 void* _configure2PWM(long pwm_frequency, const int pinA, const int pinB) {
+	const int pins[] = {pinA, pinB};
+	if (!checkUniquePWMChannels(pins, 2)) return SIMPLEFOC_DRIVER_INIT_FAILED;
 	RP2040DriverParams* params = new RP2040DriverParams();
 	if( !pwm_frequency || !_isset(pwm_frequency) ) pwm_frequency = _PWM_FREQUENCY;
 	else pwm_frequency = _constrain(pwm_frequency, _PWM_FREQUENCY_MIN, _PWM_FREQUENCY_MAX);
@@ -124,6 +144,8 @@ void* _configure2PWM(long pwm_frequency, const int pinA, const int pinB) {
 
 
 void* _configure3PWM(long pwm_frequency, const int pinA, const int pinB, const int pinC) {
+	const int pins[] = {pinA, pinB, pinC};
+	if (!checkUniquePWMChannels(pins, 3)) return SIMPLEFOC_DRIVER_INIT_FAILED;
 	RP2040DriverParams* params = new RP2040DriverParams();
 	if( !pwm_frequency || !_isset(pwm_frequency) ) pwm_frequency = _PWM_FREQUENCY;
 	else pwm_frequency = _constrain(pwm_frequency, _PWM_FREQUENCY_MIN, _PWM_FREQUENCY_MAX);
@@ -139,6 +161,8 @@ void* _configure3PWM(long pwm_frequency, const int pinA, const int pinB, const i
 
 
 void* _configure4PWM(long pwm_frequency, const int pin1A, const int pin1B, const int pin2A, const int pin2B) {
+	const int pins[] = {pin1A, pin1B, pin2A, pin2B};
+	if (!checkUniquePWMChannels(pins, 4)) return SIMPLEFOC_DRIVER_INIT_FAILED;
 	RP2040DriverParams* params = new RP2040DriverParams();
 	if( !pwm_frequency || !_isset(pwm_frequency) ) pwm_frequency = _PWM_FREQUENCY;
 	else pwm_frequency = _constrain(pwm_frequency, _PWM_FREQUENCY_MIN, _PWM_FREQUENCY_MAX);
@@ -153,6 +177,8 @@ void* _configure4PWM(long pwm_frequency, const int pin1A, const int pin1B, const
 
 
 void* _configure6PWM(long pwm_frequency, float dead_zone, const int pinA_h, const int pinA_l,  const int pinB_h, const int pinB_l, const int pinC_h, const int pinC_l) {
+	const int pins[] = {pinA_h, pinA_l, pinB_h, pinB_l, pinC_h, pinC_l};
+	if (!checkUniquePWMChannels(pins, 6)) return SIMPLEFOC_DRIVER_INIT_FAILED;
 	// non-PIO solution...
 	RP2040DriverParams* params = new RP2040DriverParams();
 	if( !pwm_frequency || !_isset(pwm_frequency) ) pwm_frequency = _PWM_FREQUENCY;
