@@ -4,6 +4,7 @@
 
 // check the version of the ESP-IDF
 #include "esp_idf_version.h"
+#include "esp_arduino_version.h"
 
 #if ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(5, 0, 0)
 #error SimpleFOC: ESP-IDF version 4 or lower detected. Please update to ESP-IDF 5.x and Arduino-esp32 3.0 (or higher)
@@ -64,6 +65,14 @@ float IRAM_ATTR _readADCVoltageLowSide(const int pin, const void* cs_params){
 
 // function configuring low-side current sensing
 void* IRAM_ATTR _configureADCLowSide(const void* driver_params, const int pinA,const int pinB,const int pinC){
+#if CONFIG_IDF_TARGET_ESP32 && defined(ESP_ARDUINO_VERSION_MAJOR) && (ESP_ARDUINO_VERSION_MAJOR >= 3)
+  _UNUSED(driver_params);
+  _UNUSED(pinA);
+  _UNUSED(pinB);
+  _UNUSED(pinC);
+  SIMPLEFOC_ESP32_CS_DEBUG("ERROR: Low-side MCPWM ISR current sensing on classic ESP32 is not supported on Arduino-ESP32 3.x (legacy SAR bypass conflicts with IDF 5 ADC ownership and adc_oneshot_read is not ISR-safe). Use InlineCurrentSense.");
+  return SIMPLEFOC_CURRENT_SENSE_INIT_FAILED;
+#else
   // check if driver timer is already running
   // fail if it is
   // the easiest way that I've found to check if timer is running
@@ -89,6 +98,7 @@ void* IRAM_ATTR _configureADCLowSide(const void* driver_params, const int pinA,c
     if(_isset(adc_pins[i])){
       if(!adcInit(adc_pins[i])){
        SIMPLEFOC_ESP32_CS_DEBUG("ERROR: Failed to initialise ADC pin: "+String(adc_pins[i]) + String(", maybe not an ADC pin?"));
+        delete params;
         return SIMPLEFOC_CURRENT_SENSE_INIT_FAILED;
       }
       params->pins[no_adc_channels++] = adc_pins[i];
@@ -99,6 +109,7 @@ void* IRAM_ATTR _configureADCLowSide(const void* driver_params, const int pinA,c
   params->adc_voltage_conv = (_ADC_VOLTAGE)/(_ADC_RESOLUTION);
   params->no_adc_channels = no_adc_channels;
   return params;
+#endif
 }
 
 static bool IRAM_ATTR _mcpwmTriggerADCCallback(mcpwm_timer_handle_t tim, const mcpwm_timer_event_data_t* edata, void* user_data){
@@ -165,8 +176,8 @@ void* IRAM_ATTR _driverSyncLowSide(void* driver_params, void* cs_params){
 
   
   ESP32CurrentSenseParams *cs = (ESP32CurrentSenseParams*)cs_params;
-  if(!cs){
-    SIMPLEFOC_ESP32_CS_DEBUG("ERROR: cs_params is null");
+  if(!cs || cs == SIMPLEFOC_CURRENT_SENSE_INIT_FAILED){
+    SIMPLEFOC_ESP32_CS_DEBUG("ERROR: cs_params is invalid");
     return SIMPLEFOC_CURRENT_SENSE_INIT_FAILED;
   }
 

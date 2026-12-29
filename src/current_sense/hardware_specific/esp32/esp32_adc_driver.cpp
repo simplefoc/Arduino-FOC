@@ -3,6 +3,7 @@
 #include "esp32_adc_driver.h"
 
 #if defined(ESP_H) && defined(ARDUINO_ARCH_ESP32)
+#include "esp_arduino_version.h"
 #define SIMPLEFOC_ADC_ATTEN ADC_11db
 #define SIMPLEFOC_ADC_RES 12
 
@@ -201,11 +202,19 @@ bool IRAM_ATTR adcInit(uint8_t pin){
         analogSetAttenuation(SIMPLEFOC_ADC_ATTEN);
         analogReadResolution(SIMPLEFOC_ADC_RES);
     }
+    // On Arduino-ESP32 3.x, analogRead() claims the pin for the ADC via the
+    // peripheral manager. Calling pinMode(ANALOG) first leaves it claimed as
+    // GPIO and causes analogSetPinAttenuation() to reject the pin.
+#if defined(ESP_ARDUINO_VERSION_MAJOR) && (ESP_ARDUINO_VERSION_MAJOR >= 3)
+    analogRead(pin);
+    analogSetPinAttenuation(pin, SIMPLEFOC_ADC_ATTEN);
+#else
     pinMode(pin, ANALOG);
     analogRead(pin);
     analogSetPinAttenuation(pin, SIMPLEFOC_ADC_ATTEN);
+#endif
 
-#if CONFIG_IDF_TARGET_ESP32 // if esp32 variant
+#if CONFIG_IDF_TARGET_ESP32 && (!defined(ESP_ARDUINO_VERSION_MAJOR) || (ESP_ARDUINO_VERSION_MAJOR < 3)) // if esp32 variant
     __configFastADCs();
 #endif
 
