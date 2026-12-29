@@ -93,7 +93,14 @@ void FOCMotor::useMonitoring(Print &print){
 }
 
 // Measure resistance and inductance of a motor
-int FOCMotor::characteriseMotor(float voltage, float correction_factor=1.0f){
+int FOCMotor::characteriseMotor(float voltage, float correction_factor){
+
+    if (motor_status == FOCMotorStatus::motor_uninitialized ||
+        motor_status == FOCMotorStatus::motor_init_failed)
+    {
+      SIMPLEFOC_MOTOR_ERROR("Fail. Motor not init.");
+      return 5;
+    }
 
     auto old_status = motor_status;
     motor_status = FOCMotorStatus::motor_calibrating;
@@ -105,16 +112,27 @@ int FOCMotor::characteriseMotor(float voltage, float correction_factor=1.0f){
       return 1;
     }
 
-    if (voltage <= 0.0f){
+    if (!isfinite(voltage) || voltage <= 0.0f || !isfinite(correction_factor) || correction_factor <= 0.0f){
       SIMPLEFOC_MOTOR_ERROR("Fail. Volt. <= 0");
       motor_status = old_status;
       return 2;
     }
+    if (!isfinite(voltage_limit) || voltage_limit <= 0.0f){
+      SIMPLEFOC_MOTOR_ERROR("Fail. Volt. limit <= 0");
+      motor_status = old_status;
+      return 2;
+    }
     voltage = _constrain(voltage, 0.0f, voltage_limit);
+    if (!isfinite(voltage) || voltage <= 0.0f){
+      SIMPLEFOC_MOTOR_ERROR("Fail. Volt. <= 0");
+      motor_status = old_status;
+      return 2;
+    }
     
     SIMPLEFOC_MOTOR_DEBUG("Meas R..");
 
     float current_electric_angle = electricalAngle();
+    if (!isfinite(current_electric_angle)) current_electric_angle = 0.0f;
 
     // Apply zero volts and measure a zero reference
     setPhaseVoltage(0, 0, current_electric_angle);
@@ -127,6 +145,7 @@ int FOCMotor::characteriseMotor(float voltage, float correction_factor=1.0f){
     // Ramp and hold the voltage to measure resistance
     // 300 ms of ramping
     current_electric_angle = electricalAngle();
+    if (!isfinite(current_electric_angle)) current_electric_angle = 0.0f;
     for(int i=0; i < 100; i++){
         setPhaseVoltage(0, voltage/100.0f*((float)i), current_electric_angle);
         _delay(3);
@@ -139,15 +158,16 @@ int FOCMotor::characteriseMotor(float voltage, float correction_factor=1.0f){
     setPhaseVoltage(0, 0, current_electric_angle);
     
 
-    if (fabsf(r_currents.d - zerocurrent.d) < 0.2f)
+    float delta_r_d = r_currents.d - zerocurrent.d;
+    if (!isfinite(delta_r_d) || fabsf(delta_r_d) < 0.2f)
     {
       SIMPLEFOC_MOTOR_ERROR("Fail. current too low");
       motor_status = old_status;
       return 3;
     }
     
-    float resistance = voltage / (correction_factor * (r_currents.d - zerocurrent.d));
-    if (resistance <= 0.0f)
+    float resistance = voltage / (correction_factor * delta_r_d);
+    if (!isfinite(resistance) || resistance <= 0.0f)
     {
       SIMPLEFOC_MOTOR_ERROR("Fail. Est. R<= 0");
       motor_status = old_status;
@@ -179,6 +199,7 @@ int FOCMotor::characteriseMotor(float voltage, float correction_factor=1.0f){
 
     for (size_t axis = 0; axis < 2; axis++)
     {
+      unsigned int valid_iters = 0;
       for (size_t i = 0; i < iterations; i++)
       {
         // current_electric_angle = i * _2PI / iterations; // <-- Do a sweep of the inductance. Use eg. for graphing
@@ -186,6 +207,7 @@ int FOCMotor::characteriseMotor(float voltage, float correction_factor=1.0f){
         
         float qcurrent = 0.0f;
         float dcurrent = 0.0f;
+        unsigned int valid_cycles = 0;
         for (size_t j = 0; j < cycles; j++)
         {
           // read zero current
@@ -204,35 +226,65 @@ int FOCMotor::characteriseMotor(float voltage, float correction_factor=1.0f){
           DQCurrent_s l_currents = current_sense->getDQCurrents(current_sense->getABCurrents(l_currents_raw), current_electric_angle);
           delayMicroseconds(settle_us); // wait a bit for the currents to go to 0 again
 
-          if (t0 > t1) continue; // safety first
+          if (t1 <= t0) continue; // safety first
 
           // calculate the inductance
           float dt = (t1 - t0)/1000000.0f;
-          if (l_currents.d - zerocurrent.d <= 0 || (voltage - resistance * (l_currents.d - zerocurrent.d)) <= 0)
+          float di_d = l_currents.d - zerocurrent.d;
+          float di_q = l_currents.q - zerocurrent.q;
+          if (!isfinite(dt) || dt <= 0.0f || !isfinite(di_d) || !isfinite(di_q) || di_d <= 0.0f)
+          {
+            continue;
+          }
+          float ratio = (voltage - resistance * di_d) / voltage;
+          if (!isfinite(ratio) || ratio <= 0.0f || ratio >= 1.0f)
+          {
+            continue;
+          }
+          float log_ratio = logf(ratio);
+          if (!isfinite(log_ratio) || log_ratio >= 0.0f)
+          {
+            continue;
+          }
+          float cycle_L = fabsf(- (resistance * dt) / log_ratio) / correction_factor;
+          if (!isfinite(cycle_L) || cycle_L <= 0.0f)
           {
             continue;
           }
           
-          inductanced += fabsf(- (resistance * dt) / logf((voltage - resistance * (l_currents.d - zerocurrent.d)) / voltage))/correction_factor;
-          
-          qcurrent+= l_currents.q - zerocurrent.q; // average the measured currents
-          dcurrent+= l_currents.d - zerocurrent.d;
+          inductanced += cycle_L;
+          qcurrent += di_q; // average the measured currents
+          dcurrent += di_d;
+          valid_cycles++;
         }
-        qcurrent /= cycles;
-        dcurrent /= cycles;
+        if (valid_cycles == 0) {
+          continue;
+        }
+        qcurrent /= valid_cycles;
+        dcurrent /= valid_cycles;
 
-        float delta = qcurrent / (fabsf(dcurrent) + fabsf(qcurrent)); 
+        float denom = fabsf(dcurrent) + fabsf(qcurrent);
+        float delta = (isfinite(denom) && denom > 0.0f) ? (qcurrent / denom) : 0.0f;
 
 
-        inductanced /= cycles;
-        Ltemp = i < 2 ? inductanced : Ltemp * 0.6f + inductanced * 0.4f;
-        
-        float timeconstant = fabsf(Ltemp / resistance); // Timeconstant of an RL circuit (L/R) 
+        inductanced /= valid_cycles;
+        if (!isfinite(inductanced) || inductanced <= 0.0f) {
+          continue;
+        }
+        float next_Ltemp = valid_iters < 2 ? inductanced : Ltemp * 0.6f + inductanced * 0.4f;
+        float timeconstant = fabsf(next_Ltemp / resistance); // Timeconstant of an RL circuit (L/R)
+        if (!isfinite(next_Ltemp) || !isfinite(timeconstant)) {
+          continue;
+        }
+        Ltemp = next_Ltemp;
         // SIMPLEFOC_MOTOR_DEBUG("Estimated time constant in us: ", 1000000.0f * timeconstant);
 
         // Wait as long as possible (due to limited timing accuracy & sample rate), but as short as needed (while the current still changes)
-        risetime_us = _constrain(risetime_us * 0.6f + 0.4f * 1000000 * 0.6f * timeconstant, 100, 10000);
-        settle_us = 10 * risetime_us;
+        float next_risetime = _constrain(risetime_us * 0.6f + 0.4f * 1000000.0f * 0.6f * timeconstant, 100.0f, 10000.0f);
+        if (isfinite(next_risetime)) {
+          risetime_us = (unsigned int)next_risetime;
+          settle_us = 10u * risetime_us;
+        }
         
 
         // Serial.printf(">inductance:%f:%f|xy\n", current_electric_angle, Ltemp * 1000.0f); // <-- Plot an angle sweep
@@ -262,9 +314,17 @@ int FOCMotor::characteriseMotor(float voltage, float correction_factor=1.0f){
         // Average the d-axis angle further for calculating the electrical zero later
         if (axis)
         {
-          d_electrical_angle = i < 2 ? current_electric_angle : d_electrical_angle * 0.9f + current_electric_angle * 0.1f;
+          d_electrical_angle = valid_iters < 2 ? current_electric_angle : d_electrical_angle * 0.9f + current_electric_angle * 0.1f;
         }
-        
+        valid_iters++;
+      }
+
+      if (valid_iters == 0 || !isfinite(Ltemp) || Ltemp <= 0.0f)
+      {
+        SIMPLEFOC_MOTOR_ERROR("Fail. L meas invalid");
+        setPhaseVoltage(0, 0, 0);
+        motor_status = old_status;
+        return 6;
       }
 
       // We know the minimum is 0.5*PI radians away, so less iterations are needed.
@@ -545,10 +605,7 @@ void FOCMotor::updateMotionControlType(MotionControlType new_motion_controller) 
 
 
 int FOCMotor::tuneCurrentController(float bandwidth) {
-  auto old_status = motor_status;
-  motor_status = FOCMotorStatus::motor_calibrating;
-
-  if (bandwidth <= 0.0f) {
+  if (!isfinite(bandwidth) || bandwidth <= 0.0f) {
     // check bandwidth is positive
     SIMPLEFOC_MOTOR_ERROR("Fail. BW <= 0");
     return 1;
@@ -558,10 +615,22 @@ int FOCMotor::tuneCurrentController(float bandwidth) {
     SIMPLEFOC_MOTOR_ERROR("Fail. BW too high, current loop freq:" , (1e6f / loopfoc_time_us));
     return 2;
   }
+  if (motor_status == FOCMotorStatus::motor_uninitialized ||
+      motor_status == FOCMotorStatus::motor_init_failed) {
+    SIMPLEFOC_MOTOR_ERROR("Fail. Motor not init.");
+    return 3;
+  }
+
+  auto old_status = motor_status;
   if (!_isset(phase_resistance) || (!_isset(phase_inductance) && !_isset(axis_inductance.q))) {
     // need motor parameters to tune the controller
+    if (!current_sense || !current_sense->initialized) {
+      SIMPLEFOC_MOTOR_ERROR("Fail. CS not init.");
+      return 3;
+    }
     SIMPLEFOC_MOTOR_WARN("Motor params missing!");
-    if(characteriseMotor( voltage_sensor_align )) { 
+    if(characteriseMotor( voltage_sensor_align )) {
+      motor_status = old_status;
       return 3;
     }
   }else if (_isset(phase_inductance) && !(_isset(axis_inductance.q))) {
@@ -569,9 +638,21 @@ int FOCMotor::tuneCurrentController(float bandwidth) {
     axis_inductance = {phase_inductance, phase_inductance};
   }
 
-  PID_current_q.P = axis_inductance.q * (_2PI * bandwidth);
+  const float Lq = axis_inductance.q;
+  const float Ld = _isset(axis_inductance.d) ? axis_inductance.d : (_isset(phase_inductance) ? phase_inductance : Lq);
+  if (!isfinite(phase_resistance) || phase_resistance <= 0.0f ||
+      !isfinite(Lq) || Lq <= 0.0f ||
+      !isfinite(Ld) || Ld <= 0.0f) {
+    SIMPLEFOC_MOTOR_ERROR("Fail. Invalid R/L params");
+    motor_status = old_status;
+    return 3;
+  }
+
+  motor_status = FOCMotorStatus::motor_calibrating;
+
+  PID_current_q.P = Lq * (_2PI * bandwidth);
   PID_current_q.I = phase_resistance * (_2PI * bandwidth);
-  PID_current_d.P = _isset(axis_inductance.d) ? axis_inductance.d * (_2PI * bandwidth) : phase_inductance * (_2PI * bandwidth);
+  PID_current_d.P = Ld * (_2PI * bandwidth);
   PID_current_d.I = phase_resistance * (_2PI * bandwidth);
   LPF_current_d.Tf = 1.0f / (_2PI * bandwidth * 5.0f); // filter cutoff at 5x bandwidth
   LPF_current_q.Tf = 1.0f / (_2PI * bandwidth * 5.0f); // filter cutoff at 5x bandwidth
