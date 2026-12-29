@@ -76,7 +76,8 @@ __attribute__((weak)) float _atan2(float y, float x) {
 // normalizing radian angle to [0,2PI]
 __attribute__((weak)) float _normalizeAngle(float angle){
   float a = fmodf(angle, _2PI);
-  return a >= 0 ? a : (a + _2PI);
+  a = a >= 0 ? a : (a + _2PI);
+  return a >= _2PI ? 0.0f : a;
 }
 
 // Electrical angle calculation

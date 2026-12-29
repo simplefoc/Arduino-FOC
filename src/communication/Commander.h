@@ -249,8 +249,11 @@ class Commander
     int call_count = 0;//!< number callbacks that are subscribed
 
     // helping variable for serial communication reading
-    char received_chars[MAX_COMMAND_LENGTH] = {0}; //!< so far received user message - waiting for newline
+    // Extra byte preserves full (MAX_COMMAND_LENGTH - 1) payload + sentinel + NUL terminator
+    char received_chars[MAX_COMMAND_LENGTH + 1] = {0}; //!< so far received user message - waiting for newline
     int rec_cnt = 0; //!< number of characters receives
+    bool overflow = false; //!< discarding characters until next EOL after an overlong/corrupt line
+    bool last_was_cr = false; //!< skip paired LF after CR so CRLF does not swallow the next command
 
     // serial printing functions
     /**
