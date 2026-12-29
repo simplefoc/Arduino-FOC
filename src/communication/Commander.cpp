@@ -34,21 +34,43 @@ void Commander::run(Stream& serial, char eol){
   while (serial.available()) {
     // get the new byte:
     int ch = serial.read();
-    received_chars[rec_cnt++] = (char)ch;
+    if (ch < 0) break;
     // end of user input
     if(echo)
       print((char)ch);
-    if (isSentinel(ch)) {
-      // execute the user command
-      run(received_chars);
+    // Ignore paired LF immediately following CR (CRLF framing)
+    if (ch == '\n' && last_was_cr) {
+      last_was_cr = false;
+      continue;
+    }
+    last_was_cr = (ch == '\r');
+    // Reject embedded NUL bytes at stream level by draining until EOL
+    if (ch == '\0') {
+      memset(received_chars, 0, sizeof(received_chars));
+      rec_cnt = 0;
+      overflow = true;
+      continue;
+    }
+    if (isSentinel((char)ch)) {
+      if (!overflow) {
+        received_chars[rec_cnt] = (char)ch;
+        received_chars[rec_cnt + 1] = '\0';
+        // execute the user command
+        run(received_chars);
+      }
 
       // reset the command buffer
-      memset(received_chars, 0, MAX_COMMAND_LENGTH);
-      rec_cnt=0;
-    }
-    if (rec_cnt>=MAX_COMMAND_LENGTH) { // prevent buffer overrun if message is too long
-        memset(received_chars, 0, MAX_COMMAND_LENGTH);
-        rec_cnt=0;
+      memset(received_chars, 0, sizeof(received_chars));
+      rec_cnt = 0;
+      overflow = false;
+    } else if (!overflow) {
+      if (rec_cnt < MAX_COMMAND_LENGTH - 1) {
+        received_chars[rec_cnt++] = (char)ch;
+      } else { // prevent buffer overrun and drain remaining bytes until EOL
+        memset(received_chars, 0, sizeof(received_chars));
+        rec_cnt = 0;
+        overflow = true;
+      }
     }
   }
 
@@ -390,7 +412,7 @@ void Commander::motor(FOCMotor* motor, char* user_command) {
           break;
         case CMD_DECIMAL:
           printVerbose(F("decimal: "));
-          motor->monitor_decimals = value;
+          if(!GET && isfinite(value) && value >= 0.0f) motor->monitor_decimals = (unsigned int)value;
           println((int)motor->monitor_decimals);
           break;
         case SCMD_SET:
@@ -572,6 +594,15 @@ void Commander::scalar(float* value,  char* user_cmd){
 }
 
 
+static bool parseFiniteFloatToken(const char* token, float& out) {
+  if (!token) return false;
+  char* endptr = nullptr;
+  float val = (float)strtod(token, &endptr);
+  if (endptr == token || !isfinite(val)) return false;
+  out = val;
+  return true;
+}
+
 void Commander::target(FOCMotor* motor,  char* user_cmd, char* separator){
   // if no values sent
   if(isSentinel(user_cmd[0])) {
@@ -579,24 +610,34 @@ void Commander::target(FOCMotor* motor,  char* user_cmd, char* separator){
     return;
   };
 
+  // Strip framing/EOL characters before tokenizing so trailing whitespace + EOL
+  // does not yield a spurious token that parses as 0.
+  for (char* p = user_cmd; *p != '\0'; ++p) {
+    if (*p == eol || *p == '\r' || *p == '\n') {
+      *p = '\0';
+      break;
+    }
+  }
+
   float pos, vel, torque;
   char* next_value;
   switch(motor->controller){
     case MotionControlType::custom:
     case MotionControlType::angle_nocascade:
     case MotionControlType::torque: // setting torque target
-      torque = atof(strtok (user_cmd, separator));
+      next_value = strtok (user_cmd, separator);
+      if (!parseFiniteFloatToken(next_value, torque)) break;
       motor->target = torque;
       break;
     case MotionControlType::velocity: // setting velocity target + torque limit
       // set the target
-      vel= atof(strtok (user_cmd, separator));
+      next_value = strtok (user_cmd, separator);
+      if (!parseFiniteFloatToken(next_value, vel)) break;
       motor->target = vel;
 
       // allow for setting only the target velocity without chaning the torque limit
       next_value = strtok (NULL, separator);
-      if (next_value){
-        torque = atof(next_value);
+      if (parseFiniteFloatToken(next_value, torque) && torque >= 0.0f){
         // torque command can be voltage or current
         if(motor->torque_controller == TorqueControlType::voltage) motor->updateVoltageLimit(torque);
         else  motor->updateCurrentLimit(torque);
@@ -604,19 +645,18 @@ void Commander::target(FOCMotor* motor,  char* user_cmd, char* separator){
       break;
     case MotionControlType::angle: // setting angle target + torque, velocity limit
       // setting the target position
-      pos= atof(strtok (user_cmd, separator));
+      next_value = strtok (user_cmd, separator);
+      if (!parseFiniteFloatToken(next_value, pos)) break;
       motor->target = pos;
 
       // allow for setting only the target position without chaning the velocity/torque limits 
       next_value = strtok (NULL, separator);
-      if( next_value ){
-        vel = atof(next_value);
+      if( parseFiniteFloatToken(next_value, vel) && vel >= 0.0f ){
         motor->updateVelocityLimit(vel);
   
         // allow for setting only the target position and velocity limit without the torque limit 
         next_value = strtok (NULL, separator);
-        if( next_value ){
-          torque= atof(next_value);
+        if( parseFiniteFloatToken(next_value, torque) && torque >= 0.0f ){
           // torque command can be voltage or current
           if(motor->torque_controller == TorqueControlType::voltage) motor->updateVoltageLimit(torque);
           else  motor->updateCurrentLimit(torque);
@@ -625,12 +665,12 @@ void Commander::target(FOCMotor* motor,  char* user_cmd, char* separator){
       break;
     case MotionControlType::velocity_openloop: // setting velocity target + torque limit
       // set the target
-      vel= atof(strtok (user_cmd, separator));
+      next_value = strtok (user_cmd, separator);
+      if (!parseFiniteFloatToken(next_value, vel)) break;
       motor->target = vel;
       // allow for setting only the target velocity without chaning the torque limit
       next_value = strtok (NULL, separator);
-      if (next_value ){
-        torque = atof(next_value);
+      if (parseFiniteFloatToken(next_value, torque) && torque >= 0.0f){
         // torque command can be voltage or current
         if(motor->torque_controller == TorqueControlType::voltage) motor->updateVoltageLimit(torque);
         else  motor->updateCurrentLimit(torque);
@@ -638,18 +678,17 @@ void Commander::target(FOCMotor* motor,  char* user_cmd, char* separator){
       break;
     case MotionControlType::angle_openloop: // setting angle target + torque, velocity limit
       // set the target
-      pos= atof(strtok (user_cmd, separator));
+      next_value = strtok (user_cmd, separator);
+      if (!parseFiniteFloatToken(next_value, pos)) break;
       motor->target = pos; 
       
       // allow for setting only the target position without chaning the velocity/torque limits 
       next_value = strtok (NULL, separator);
-      if( next_value ){
-        vel = atof(next_value);
+      if( parseFiniteFloatToken(next_value, vel) && vel >= 0.0f ){
         motor->updateVelocityLimit(vel);
         // allow for setting only the target velocity without chaning the torque limit
         next_value = strtok (NULL, separator);
-        if (next_value ){
-          torque = atof(next_value);
+        if (parseFiniteFloatToken(next_value, torque) && torque >= 0.0f){
           // torque command can be voltage or current
           if(motor->torque_controller == TorqueControlType::voltage) motor->updateVoltageLimit(torque);
           else  motor->updateCurrentLimit(torque);
@@ -664,6 +703,8 @@ void Commander::target(FOCMotor* motor,  char* user_cmd, char* separator){
 
 bool Commander::isSentinel(char ch)
 {
+  if(ch == '\0')
+    return true;
   if(ch == eol)
     return true;
   else if (ch == '\r')
