@@ -188,10 +188,17 @@ class FOCMotor
 
 
     /**
-     * Measure resistance and inductance of a motor and print results to debug.
+     * Measure resistance and inductance of a motor using its topology-specific correction factor
+     * (1.5 for 3-phase BLDC, 1.0 for 2-phase stepper / hybrid stepper) and print results to debug.
      * If a sensor is available, an estimate of zero electric angle will be reported too.
      * @param voltage The voltage applied to the motor
-     * @param correction_factor  Is 1.5 for 3 phase motors, because we measure over a series-parallel connection. TODO: what about 2 phase motors?
+     * @returns 0 for success, >0 for failure
+     */
+    virtual int characteriseMotor(float voltage) { return characteriseMotor(voltage, 1.0f); }
+    /**
+     * Measure resistance and inductance of a motor with an explicit topology correction factor.
+     * @param voltage The voltage applied to the motor
+     * @param correction_factor  1.5 for 3-phase motors (series-parallel measurement), 1.0 for 2-phase motors.
      * @returns 0 for success, >0 for failure
      */
     int characteriseMotor(float voltage, float correction_factor);
