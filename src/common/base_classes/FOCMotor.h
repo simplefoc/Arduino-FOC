@@ -243,6 +243,7 @@ class FOCMotor
     // motor status vairables
     int8_t enabled = 0;//!< enabled or disabled motor flag
     FOCMotorStatus motor_status = FOCMotorStatus::motor_uninitialized; //!< motor status
+    bool sensor_calibrated = false; //!< true only after initFOC() succeeds with a linked sensor
     
     // pwm modulation related variables
     FOCModulationType foc_modulation;//!<  parameter determining modulation algorithm
@@ -356,6 +357,10 @@ class FOCMotor
      * - if torque control: target is set to 0V or 0A depending on torque control type
      */
     void updateMotionControlType(MotionControlType new_motion_controller);
+    /**
+     * Check whether the motor status and calibration state permit running the requested motion mode
+     */
+    bool isMotionAllowed(MotionControlType motion_type) const;
 
     // Open loop motion control    
     /**

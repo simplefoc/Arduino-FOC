@@ -497,6 +497,16 @@ void FOCMotor::updateTorqueControlType(TorqueControlType new_torque_controller) 
     updateCurrentLimit(current_limit);
 }
 
+bool FOCMotor::isMotionAllowed(MotionControlType motion_type) const {
+  const bool is_openloop = (motion_type == MotionControlType::angle_openloop ||
+                            motion_type == MotionControlType::velocity_openloop);
+  if (is_openloop) {
+    return motor_status == FOCMotorStatus::motor_ready ||
+           motor_status == FOCMotorStatus::motor_uncalibrated;
+  }
+  return motor_status == FOCMotorStatus::motor_ready && sensor && sensor_calibrated;
+}
+
 // Update motion control type and related target values
 // - if changing to angle control set target to current angle
 // - if changing to velocity control set target to zero
@@ -504,6 +514,11 @@ void FOCMotor::updateTorqueControlType(TorqueControlType new_torque_controller) 
 void FOCMotor::updateMotionControlType(MotionControlType new_motion_controller) {
  
   if (controller == new_motion_controller) return; // no change
+
+  if (!isMotionAllowed(new_motion_controller)) {
+    SIMPLEFOC_MOTOR_ERROR("Mode switch rejected: motor not ready for mode");
+    return;
+  }
   
   switch(new_motion_controller)
   {
@@ -536,7 +551,15 @@ void FOCMotor::updateMotionControlType(MotionControlType new_motion_controller) 
   }
 
   // finally set the new controller
-  controller = new_motion_controller;  
+  controller = new_motion_controller;
+  // reset controller states so stale integrators or setpoints do not carry over
+  PID_velocity.reset();
+  P_angle.reset();
+  PID_current_q.reset();
+  PID_current_d.reset();
+  current_sp = 0.0f;
+  voltage.q = 0.0f;
+  voltage.d = 0.0f;
   // update limits in case they need to be changed for the new controller 
   updateVelocityLimit(velocity_limit); 
   updateCurrentLimit(current_limit);
@@ -603,6 +626,12 @@ void FOCMotor::loopFOC() {
 
   // if disabled do nothing
   if(!enabled) return;
+
+  if (!isMotionAllowed(controller)) {
+    // neutralize PWM and disable so a previously driven motor never freezes nonzero phase voltage
+    disable();
+    return;
+  }
 
   // if open-loop do nothing
   if( controller==MotionControlType::angle_openloop || controller==MotionControlType::velocity_openloop ) 
@@ -719,6 +748,12 @@ void FOCMotor::move(float new_target) {
   // if disabled do nothing
   // and if 
   if(!enabled) return;
+
+  if (!isMotionAllowed(controller)) {
+    // neutralize PWM and disable so a previously driven motor never freezes nonzero phase voltage
+    disable();
+    return;
+  }
   
 
   // upgrade the current based voltage limit
@@ -787,6 +822,31 @@ void FOCMotor::move(float new_target) {
 int  FOCMotor::initFOC() {
   int exit_flag = 1;
 
+  if (motor_status == FOCMotorStatus::motor_uninitialized ||
+      motor_status == FOCMotorStatus::motor_init_failed ||
+      motor_status == FOCMotorStatus::motor_error ||
+      motor_status == FOCMotorStatus::motor_calibrating) {
+    SIMPLEFOC_MOTOR_ERROR("Init FOC not possible, invalid motor status!");
+    return 0;
+  }
+
+  if (motor_status == FOCMotorStatus::motor_calib_failed) {
+    // Explicit calibration retry after a prior initFOC() failure:
+    // transition via motor_uncalibrated so enable() can re-energize a valid driver.
+    motor_status = FOCMotorStatus::motor_uncalibrated;
+    if (!enabled) enable();
+    if (!enabled) {
+      SIMPLEFOC_MOTOR_ERROR("Init FOC retry failed, driver could not be enabled!");
+      motor_status = FOCMotorStatus::motor_calib_failed;
+      return 0;
+    }
+  } else if (!enabled) {
+    // Respect deliberate user disable() instead of silently re-energizing coils.
+    SIMPLEFOC_MOTOR_ERROR("Init FOC not possible, motor is disabled!");
+    return 0;
+  }
+
+  sensor_calibrated = false;
   motor_status = FOCMotorStatus::motor_calibrating;
 
   // align motor if necessary
@@ -795,13 +855,17 @@ int  FOCMotor::initFOC() {
   // by setting motor.sensor_direction and motor.zero_electric_angle
   if(sensor){
     exit_flag *= alignSensor();
-    // added the shaft_angle update
-    sensor->update();
-    shaft_angle = shaftAngle();
+    if (exit_flag && enabled) {
+      // added the shaft_angle update
+      sensor->update();
+      shaft_angle = shaftAngle();
+    } else {
+      exit_flag = 0;
+    }
   } else {
     SIMPLEFOC_MOTOR_DEBUG("No sensor.");
     if ((controller == MotionControlType::angle_openloop || controller == MotionControlType::velocity_openloop)){
-      exit_flag = 1;    
+      exit_flag = 1;
     }else{
       SIMPLEFOC_MOTOR_ERROR("Only openloop allowed!");
       exit_flag = 0; // no FOC without sensor
@@ -811,7 +875,7 @@ int  FOCMotor::initFOC() {
   // aligning the current sensor - can be skipped
   // checks if driver phases are the same as current sense phases
   // and checks the direction of measuremnt.
-  if(exit_flag){
+  if(exit_flag && enabled){
     if(current_sense){ 
       if (!current_sense->initialized) {
         motor_status = FOCMotorStatus::motor_calib_failed;
@@ -824,13 +888,16 @@ int  FOCMotor::initFOC() {
     else { SIMPLEFOC_MOTOR_ERROR("No current sense."); }
   }
 
-  if(exit_flag){
+  if(exit_flag && enabled){
     SIMPLEFOC_MOTOR_DEBUG("Ready.");
+    sensor_calibrated = (sensor != nullptr);
     motor_status = FOCMotorStatus::motor_ready;
   }else{
     SIMPLEFOC_MOTOR_ERROR("Init FOC fail");
+    sensor_calibrated = false;
     motor_status = FOCMotorStatus::motor_calib_failed;
     disable();
+    exit_flag = 0;
   }
 
   return exit_flag;
@@ -876,21 +943,25 @@ int FOCMotor::alignSensor() {
     // find natural direction
     // move one electrical revolution forward
     for (int i = 0; i <=500; i++ ) {
+      if (!enabled) { setPhaseVoltage(0, 0, 0); return 0; }
       float angle = _3PI_2 + _2PI * i / 500.0f;
       setPhaseVoltage(voltage_align, 0,  angle);
 	    sensor->update();
       _delay(2);
     }
     // take and angle in the middle
+    if (!enabled) { setPhaseVoltage(0, 0, 0); return 0; }
     sensor->update();
     float mid_angle = sensor->getAngle();
     // move one electrical revolution backwards
     for (int i = 500; i >=0; i-- ) {
+      if (!enabled) { setPhaseVoltage(0, 0, 0); return 0; }
       float angle = _3PI_2 + _2PI * i / 500.0f ;
       setPhaseVoltage(voltage_align, 0,  angle);
 	    sensor->update();
       _delay(2);
     }
+    if (!enabled) { setPhaseVoltage(0, 0, 0); return 0; }
     sensor->update();
     float end_angle = sensor->getAngle();
     // setPhaseVoltage(0, 0, 0);
@@ -919,10 +990,12 @@ int FOCMotor::alignSensor() {
 
   // zero electric angle not known
   if(!_isset(zero_electric_angle)){
+    if (!enabled) { setPhaseVoltage(0, 0, 0); return 0; }
     // align the electrical phases of the motor and sensor
     // set angle -90(270 = 3PI/2) degrees
     setPhaseVoltage(voltage_align, 0,  _3PI_2);
     _delay(700);
+    if (!enabled) { setPhaseVoltage(0, 0, 0); return 0; }
     // read the sensor
     sensor->update();
     // get the current zero electric angle
@@ -953,6 +1026,7 @@ int FOCMotor::absoluteZeroSearch() {
   // angle equivalent for a 1.5 mechanical rotation
   float search_rotation_target = 1.5f*_2PI;
   while(sensor->needsSearch() && shaft_angle < search_rotation_target){
+    if (!enabled) break;
     // updates shaft angle
     angleOpenloop(search_rotation_target);
     // call important for some sensors not to loose count
@@ -966,6 +1040,7 @@ int FOCMotor::absoluteZeroSearch() {
   // reinit the limits
   velocity_limit = limit_vel;
   voltage_limit = limit_volt;
+  if (!enabled) return 0;
   // check if the zero found
   if(monitor_port){
     if(sensor->needsSearch()) { SIMPLEFOC_MOTOR_ERROR("Not found!"); }

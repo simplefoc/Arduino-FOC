@@ -36,7 +36,7 @@ class BLDCMotor: public FOCMotor
 
     float Ua, Ub, Uc;//!< Current phase voltages Ua,Ub and Uc set to motor
 
-    BLDCDriver* driver; //!< BLDCDriver instance
+    BLDCDriver* driver = nullptr; //!< BLDCDriver instance
     // Methods implementing the FOCMotor interface
     
     /**  Motor hardware init function */

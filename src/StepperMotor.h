@@ -41,7 +41,7 @@ class StepperMotor: public FOCMotor
       * StepperDriver link:
       * - 4PWM  - L298N for example
     */
-    StepperDriver* driver; 
+    StepperDriver* driver = nullptr;
 
 
     // Methods implementing the FOCMotor interface
