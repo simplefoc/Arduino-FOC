@@ -26,6 +26,12 @@ float PIDController::operator() (float error){
         // quick fix for strange cases (micros overflow)
         if(dt <= 0 || dt > 0.5f) dt = 1e-3f;
         timestamp_prev = timestamp_now;
+    } else {
+        // keep timestamp current so switching back to adaptive Ts does not see a stale gap
+        timestamp_prev = _micros();
+        if (!isfinite(dt) || dt <= 0.0f) {
+            dt = 1e-3f;
+        }
     }
 
     // u(s) = (P + I/s + Ds)e(s)
@@ -55,6 +61,8 @@ float PIDController::operator() (float error){
             output = output_prev + output_ramp*dt;
         else if (output_rate < -output_ramp)
             output = output_prev - output_ramp*dt;
+        // re-constrain after ramp in case limit was reduced dynamically
+        if(_isset(limit)) output = _constrain(output, -limit, limit);
     }
     // saving for the next pass
     integral_prev = integral;
@@ -67,4 +75,5 @@ void PIDController::reset(){
     integral_prev = 0.0f;
     output_prev = 0.0f;
     error_prev = 0.0f;
+    timestamp_prev = _micros();
 }
