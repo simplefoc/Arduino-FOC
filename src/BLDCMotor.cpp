@@ -112,16 +112,27 @@ void BLDCMotor::disable()
 {
   // disable the current sense
   if(current_sense) current_sense->disable();
-  // set zero to PWM
-  driver->setPwm(0, 0, 0);
-  // disable the driver
-  driver->disable();
+  // set zero to PWM and disable the driver only if initialized
+  if(driver && driver->initialized){
+    driver->setPwm(0, 0, 0);
+    driver->disable();
+  }
+  // clear setpoints and voltages
+  current_sp = 0.0f;
+  voltage.q = 0.0f;
+  voltage.d = 0.0f;
   // motor status update
   enabled = 0;
 }
 // enable motor driver
 void BLDCMotor::enable()
 {
+  if (!driver || !driver->initialized) return;
+  if (motor_status != FOCMotorStatus::motor_initializing &&
+      motor_status != FOCMotorStatus::motor_uncalibrated &&
+      motor_status != FOCMotorStatus::motor_ready) {
+    return;
+  }
   // enable the driver
   driver->enable();
   // set zero to PWM
@@ -133,6 +144,10 @@ void BLDCMotor::enable()
   P_angle.reset();
   PID_current_q.reset();
   PID_current_d.reset();
+  // clear stale setpoints and voltages
+  current_sp = 0.0f;
+  voltage.q = 0.0f;
+  voltage.d = 0.0f;
   // motor status update
   enabled = 1;
 }

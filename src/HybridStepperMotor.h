@@ -37,7 +37,7 @@ public:
      */
     void linkDriver(BLDCDriver *driver);
 
-    BLDCDriver* driver; //!< BLDCDriver instance
+    BLDCDriver* driver = nullptr; //!< BLDCDriver instance
 
     float Ua, Ub, Uc; //!< Phase voltages used for inverse Park and Clarke transform
 
