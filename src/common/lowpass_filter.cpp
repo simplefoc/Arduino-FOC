@@ -18,14 +18,23 @@ float LowPassFilter::operator() (float x)
     if(!_isset(dt)){
         unsigned long timestamp = _micros();
         dt = (timestamp - timestamp_prev)*1e-6f;
+        timestamp_prev = timestamp;
 
-        if (dt < 0.0f ) dt = 1e-3f;
-        else if(dt > 0.3f) {
+        if(dt > 0.3f) {
             y_prev = x;
-            timestamp_prev = timestamp;
             return x;
         }
-        timestamp_prev = timestamp;
+    } else {
+        // keep timestamp current so switching back to adaptive Ts does not see a stale gap
+        timestamp_prev = _micros();
+    }
+
+    if (Tf <= 0.0f) {
+        y_prev = x;
+        return x;
+    }
+    if (!isfinite(dt) || dt <= 0.0f) {
+        return y_prev;
     }
 
     // calculate the first order filer
