@@ -160,8 +160,27 @@ void BLDCMotor::setPhaseVoltage(float Uq, float Ud, float angle_el) {
   {
     case FOCModulationType::Trapezoid_120 :
       // see https://www.youtube.com/watch?v=InzXA7mWBWE Slide 5
+      // guard nonfinite angles before float-to-int sector conversion
+      if (!isfinite(angle_el)) {
+        Ua = 0.0f;
+        Ub = 0.0f;
+        Uc = 0.0f;
+        driver->setPwm(0.0f, 0.0f, 0.0f);
+        return;
+      }
       // determine the sector
-      sector = 6 * (_normalizeAngle(angle_el + _PI_6 ) / _2PI); // adding PI/6 to align with other modes
+      {
+        float norm_angle = _normalizeAngle(angle_el + _PI_6);
+        if (!isfinite(norm_angle)) {
+          Ua = 0.0f;
+          Ub = 0.0f;
+          Uc = 0.0f;
+          driver->setPwm(0.0f, 0.0f, 0.0f);
+          return;
+        }
+        sector = 6 * (norm_angle / _2PI); // adding PI/6 to align with other modes
+        sector = _constrain(sector, 0, 5);
+      }
       // centering the voltages around either
       // modulation_centered == true > driver.voltage_limit/2
       // modulation_centered == false > or Adaptable centering, all phases drawn to 0 when Uq=0
@@ -188,8 +207,27 @@ void BLDCMotor::setPhaseVoltage(float Uq, float Ud, float angle_el) {
 
     case FOCModulationType::Trapezoid_150 :
       // see https://www.youtube.com/watch?v=InzXA7mWBWE Slide 8
+      // guard nonfinite angles before float-to-int sector conversion
+      if (!isfinite(angle_el)) {
+        Ua = 0.0f;
+        Ub = 0.0f;
+        Uc = 0.0f;
+        driver->setPwm(0.0f, 0.0f, 0.0f);
+        return;
+      }
       // determine the sector
-      sector = 12 * (_normalizeAngle(angle_el + _PI_6 ) / _2PI); // adding PI/6 to align with other modes
+      {
+        float norm_angle = _normalizeAngle(angle_el + _PI_6);
+        if (!isfinite(norm_angle)) {
+          Ua = 0.0f;
+          Ub = 0.0f;
+          Uc = 0.0f;
+          driver->setPwm(0.0f, 0.0f, 0.0f);
+          return;
+        }
+        sector = 12 * (norm_angle / _2PI); // adding PI/6 to align with other modes
+        sector = _constrain(sector, 0, 11);
+      }
       // centering the voltages around either
       // modulation_centered == true > driver.voltage_limit/2
       // modulation_centered == false > or Adaptable centering, all phases drawn to 0 when Uq=0
