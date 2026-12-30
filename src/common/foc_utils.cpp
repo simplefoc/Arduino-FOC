@@ -84,14 +84,54 @@ float _electricalAngle(float shaft_angle, int pole_pairs) {
   return (shaft_angle * pole_pairs);
 }
 
-// square root approximation function using
-// https://reprap.org/forum/read.php?147,219210
-// https://en.wikipedia.org/wiki/Fast_inverse_square_root
-__attribute__((weak)) float _sqrtApprox(float number) {//low in fat
+// Square root: instruction of the FPU, sqrtf() on AVR (fast in avr-libc), else integers (maximum error 0.12%)
+// Integers: number = m * 4^k with 1 <= m < 4, so sqrt(number) = sqrt(m) * 2^k, only sqrt(m) is approximated.
+// m has 14 bits after the point, the result 16.
+__attribute__((weak)) float _sqrtApprox(float number) {
+#if defined(__AVR__)
+  return number <= 0.0f ? 0.0f : sqrtf(number);
+#elif defined(__ARM_FP) && !defined(__SOFTFP__)
+  if (number <= 0.0f) return 0.0f;
+  __asm__("vsqrt.f32 %0, %0" : "+t"(number)); // sqrtf() is slower, it calls the C library
+  return number;
+#else
   union {
     float    f;
     uint32_t i;
   } y = { .f = number };
-  y.i = 0x5f375a86 - ( y.i >> 1 );
-  return number * y.f;
+  // not a normal positive number: 0 if negative, else unchanged (NaN, infinity, almost 0)
+  if (y.i - 0x00800000UL >= 0x7F000000UL) return number <= 0.0f ? 0.0f : number;
+  int32_t m = (((y.i & 0x7FFFFF) | 0x800000) >> 9) << !(y.i & 0x800000);
+  // sqrt(m) = 0.43404 + 0.66129 m - 0.10324 m^2 + 0.00899 m^3
+  int32_t s = ((589 * m) >> 14) - 6766;
+  s = ((s * m) >> 14) + 43338;
+  s = ((s * m) >> 14) + 28445;
+  if (s > 131071) s = 131071; // stay below 2
+  // half of the exponent, then the mantissa
+  y.i = ((((y.i >> 23) + 125) >> 1) << 23) + ((uint32_t)s << 7);
+  return y.f;
+#endif
+}
+
+// Inverse square root, same method (maximum error with integers 0.09%)
+__attribute__((weak)) float _invSqrtApprox(float number) {
+#if defined(__AVR__) || (defined(__ARM_FP) && !defined(__SOFTFP__))
+  return number <= 0.0f ? 0.0f : 1.0f / _sqrtApprox(number);
+#else
+  union {
+    float    f;
+    uint32_t i;
+  } y = { .f = number };
+  // not a normal positive number: 0 if negative or 0
+  if (y.i - 0x00800000UL >= 0x7F000000UL) return number <= 0.0f ? 0.0f : 1.0f / number;
+  uint32_t m = (((y.i & 0x7FFFFF) | 0x800000) >> 9) << !(y.i & 0x800000);
+  // 1/sqrt(m) = 1.3354 - 0.41067 m + 0.05121 m^2, error 2.4%
+  uint32_t r = 87518 - (((26914 - ((3356 * m) >> 14)) * m) >> 14);
+  // one Newton step, r * (3 - m r^2) = 2/sqrt(m)
+  uint32_t mr2 = (((m * r) >> 16) * r) >> 14;
+  r = (r * ((196608 - mr2) >> 2)) >> 14;
+  // minus half of the exponent, then the mantissa
+  y.i = ((189 - (((y.i >> 23) + 1) >> 1)) << 23) + (r << 7);
+  return y.f;
+#endif
 }
