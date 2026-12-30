@@ -114,8 +114,18 @@ float _normalizeAngle(float angle);
 float _electricalAngle(float shaft_angle, int pole_pairs);
 
 /**
+ * Function approximating the inverse square root 1/sqrt(value)
+ *  - exact on ARM chips with an FPU and on AVR, else calculated with integers, maximum error 0.09%
+ *  - returns 0 if value <= 0
+ *
+ * @param value - number
+ */
+float _invSqrtApprox(float value);
+
+/**
  * Function approximating square root function
- *  - using fast inverse square root
+ *  - exact on ARM chips with an FPU and on AVR, else calculated with integers, maximum error 0.12%
+ *  - returns 0 if value <= 0
  *
  * @param value - number
  */
